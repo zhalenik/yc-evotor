@@ -1,0 +1,40 @@
+# Evotor installation webhook
+
+Python receiver for the token issued to an installed Evotor Cloud application.
+Configure the installation callback as HTTPS POST to `/api/v1/user/token` and choose Basic Auth.
+Match the username and password in the developer portal to the receiver configuration.
+
+The request contains string fields `userId` and `token`. HTTP 200 confirms a committed
+SQLite transaction. Another delivery for the same user updates that user's encrypted
+token. The HTTP interface exposes only the callback and a liveness check at `/healthz`.
+[Webhook contract](https://developer.evotor.ru/docs/rest_api_webhooks_post_user_token.html)
+
+## Container
+
+Map the reverse proxy to container port 8080. Mount a persistent volume at `/data`
+writable by UID 10001, and provide these variables from a private file or secret store.
+
+- `WEBHOOK_USER` and `WEBHOOK_PASSWORD` hold dedicated inbound credentials.
+- `TOKEN_ENCRYPTION_KEY` is a Fernet key. Generate it once and back it up separately
+  from the volume. Reuse it across upgrades and rollbacks.
+- `EVOTOR_CA_FILE` optionally names a mounted PEM file containing the official Evotor
+  CA to add to system trust for outbound Cloud API requests.
+
+Select a version tag to deploy. Each release also has a full commit tag and an image
+digest. For rollback, select the previous digest and retain the volume and the key.
+
+## Read access
+
+Run `python read_cloud.py` inside the container after receiving the callback.
+With multiple installations, pass `--user-id`. The command prints counts of stores,
+devices, groups, products, available price and stock fields, and sales in the last
+24 hours. An empty field count can indicate missing permissions or an empty catalog.
+Use `--output /data/inventory.json` to create a private snapshot with names, IDs,
+prices and quantities. Choose a new filename for each snapshot.
+[Cloud API](https://developer.evotor.ru/docs/rest_overview.html)
+
+## Tests and releases
+
+Install `requirements.txt` and run `python -m unittest -v`.
+Push a new `vMAJOR.MINOR.PATCH` Git tag for each test release. GitHub Actions runs the
+HTTP contract tests in the image before pushing version and commit tags to GHCR.

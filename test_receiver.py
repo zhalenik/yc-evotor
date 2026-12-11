@@ -20,7 +20,7 @@ from receiver import CALLBACK, MAX_BODY, make_app
 
 class CallbackTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(dir=os.environ.get("TEST_STORAGE_DIR"))
         self.addCleanup(tmp.cleanup)
         self.db = Path(tmp.name) / "tokens.sqlite3"
         password = secrets.token_urlsafe()
@@ -50,12 +50,22 @@ class CallbackTest(unittest.TestCase):
         original, rotated = secrets.token_hex(32), secrets.token_hex(32)
         for user, token in [("one", original), ("one", original), ("two", original), ("one", rotated)]:
             self.assertEqual(self.post(json.dumps({"userId": user, "token": token}), self.auth), (200, b""))
+            self.assertEqual(load_token(user), token)
         make_app()  # Reopen the same persistent database.
         self.assertEqual(load_token("one"), rotated)
         self.assertEqual(load_token("two"), original)
         with self.assertRaises(SystemExit):
             load_token(None)
         self.assertNotIn(rotated.encode(), self.db.read_bytes())
+
+    def test_health_and_callback_routes(self):
+        with closing(http.client.HTTPConnection("127.0.0.1", self.server.effective_port, timeout=5)) as conn:
+            conn.request("GET", "/healthz")
+            health = conn.getresponse()
+            self.assertEqual((health.status, health.read()), (200, b""))
+            conn.request("GET", CALLBACK)
+            route = conn.getresponse()
+            self.assertEqual((route.status, route.getheader("Allow"), route.read()), (405, "POST", b""))
 
     def test_rejects_bad_requests(self):
         payload = json.dumps({"userId": "one", "token": secrets.token_hex()})

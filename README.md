@@ -36,5 +36,8 @@ prices and quantities. Choose a new filename for each snapshot.
 ## Tests and releases
 
 Install `requirements.txt` and run `python -m unittest -v`.
+In the deployed container, run `TEST_STORAGE_DIR=/data python -m unittest -v test_receiver`
+to check the mounted volume. Each HTTP test starts a loopback listener and creates
+an isolated database and encryption key in a temporary directory.
 Push a new `vMAJOR.MINOR.PATCH` Git tag for each test release. GitHub Actions runs the
 HTTP contract tests in the image before pushing version and commit tags to GHCR.

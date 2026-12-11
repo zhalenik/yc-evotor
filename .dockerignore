@@ -3,3 +3,4 @@
 !requirements.txt
 !receiver.py
 !read_cloud.py
+!test_receiver.py

@@ -139,6 +139,12 @@ class CountApp:
                 CREATE TABLE IF NOT EXISTS actions (
                     run TEXT, event TEXT, wh INTEGER, item TEXT, op TEXT, changed INTEGER,
                     PRIMARY KEY (run,event));
+                CREATE TABLE IF NOT EXISTS matches (
+                    run TEXT, item TEXT, answer TEXT, rev INTEGER, changed INTEGER,
+                    PRIMARY KEY (run,item));
+                CREATE TABLE IF NOT EXISTS batch_items (
+                    run TEXT, wh INTEGER, scope TEXT, event TEXT, item TEXT, rev INTEGER,
+                    reverted INTEGER DEFAULT 0, PRIMARY KEY(run,wh,item,rev));
             """)
             with db:
                 db.execute("INSERT OR IGNORE INTO meta VALUES ('salt',?)", (secrets.token_bytes(32),))
@@ -216,28 +222,120 @@ class CountApp:
         with closing(sqlite3.connect(self.path, timeout=8)) as db, db:
             if op == "state":
                 return result(start, 200, self.state(db, run))
+            if op == "matches" and mode == "resolve":
+                return result(start, 200, self.matches(db, run))
             db.execute("BEGIN IMMEDIATE")
             payload = self.action(db, run, mode, data)
         return result(start, 200, payload)
 
     def state(self, db, run, wh=None, item=None):
         sql = """SELECT c.wh,c.item,c.extra,c.note,c.done,c.rev,c.changed,
-                     count(s.seq),group_concat(s.code)
+                     count(s.seq),group_concat(s.code),b.event
                  FROM counts c LEFT JOIN scans s
-                 ON (s.run,s.wh,s.item)=(c.run,c.wh,c.item) WHERE c.run=? """
+                 ON (s.run,s.wh,s.item)=(c.run,c.wh,c.item)
+                 LEFT JOIN batch_items b ON (b.run,b.wh,b.item,b.rev)=(c.run,c.wh,c.item,c.rev)
+                 WHERE c.run=? """
         args = [run]
         if item is not None:
             sql += " AND c.wh=? AND c.item=? "
             args.extend((wh, item))
         sql += " GROUP BY c.wh,c.item"
         return [dict(wh=w, id=k, extra=a, note=b, done=bool(d), rev=r, changed=t, marks=m,
-                     scanned=(codes or "").split(",") if m else [])
-                for w, k, a, b, d, r, t, m, codes in db.execute(sql, args)]
+                     scanned=(codes or "").split(",") if m else [], batch=bool(event))
+                for w, k, a, b, d, r, t, m, codes, event in db.execute(sql, args)]
+
+    @staticmethod
+    def matches(db, run):
+        return {key: dict(answer=answer, rev=rev) for key, answer, rev in db.execute(
+            "SELECT item,answer,rev FROM matches WHERE run=?", (run,))}
+
+    def match(self, db, run, data):
+        key, answer = data["id"], data["answer"]
+        if (self.plan_items.get(key, {}).get("category") not in ("name", "pack")
+                or answer not in ("same", "different", "unsure")):
+            raise ValueError()
+        current = self.matches(db, run).get(key, {})
+        rev = current.get("rev", 0)
+        if data.get("rev") != rev:
+            raise Problem("Ответ изменился. Обновите результаты.")
+        db.execute("INSERT OR REPLACE INTO matches VALUES(?,?,?,?,?)",
+                   (run, key, answer, rev + 1, int(time.time())))
+        return self.matches(db, run)
+
+    def finish_list(self, db, run, data):
+        wh, group, op = data["wh"], data["group"], data["op"]
+        ids = [k for k, p in self.plan_items.items() if not group or p["category"] == group]
+        if not ids or not isinstance(group, str):
+            raise ValueError()
+        rows = {r["id"]: r for r in self.state(db, run) if r["wh"] == wh}
+        # A reopened or manually edited row is never eligible for a bulk change.
+        edited = {k for (k,) in db.execute(
+            "SELECT DISTINCT item FROM actions WHERE run=? AND wh=? AND op IN ('save','reopen','undo')",
+            (run, wh))}
+        previous = db.execute("""SELECT b.event FROM batch_items b JOIN counts c
+            ON (c.run,c.wh,c.item,c.rev)=(b.run,b.wh,b.item,b.rev)
+            WHERE b.run=? AND b.wh=? AND b.scope=? AND b.reverted=0
+            ORDER BY b.rowid DESC LIMIT 1""", (run, wh, group)).fetchone()
+        last = previous[0] if previous else None
+        revert = [k for k, in db.execute("""SELECT b.item FROM batch_items b JOIN counts c
+            ON (c.run,c.wh,c.item,c.rev)=(b.run,b.wh,b.item,b.rev)
+            WHERE b.run=? AND b.wh=? AND b.event=? AND b.reverted=0 ORDER BY b.item""",
+            (run, wh, last))]
+        zeros, scanned, pending = [], [], []
+        for key in ids:
+            row = rows.get(key)
+            if row is None:
+                zeros.append(key)
+            elif row["done"]:
+                if row["note"].startswith("Сверить:"):
+                    pending.append(key)
+            elif (key in edited or row["note"] or Decimal(row["extra"]) != 0
+                  or not set(row["scanned"]) <= set(self.plan_items[key]["codes"])):
+                pending.append(key)
+            elif row["marks"]:
+                scanned.append(key)
+            else:
+                # The only eligible empty existing record is a reverted bulk zero.
+                zeros.append(key)
+        version = [run, wh, group, last, [(k, rows.get(k, {}).get("rev", 0)) for k in ids]]
+        stamp = hmac.new(self.key, json.dumps(version).encode(), "sha256").hexdigest()
+        if op == "preview":
+            return dict(stamp=stamp, zeros=zeros, scanned=scanned, pending=pending,
+                        marks=sum(rows[k]["marks"] for k in scanned), revert=revert, size=len(ids))
+        if data.get("stamp") != stamp:
+            raise Problem("Список уже изменился. Откройте завершение заново.")
+        now = int(time.time())
+        if op == "undo_batch":
+            if not revert:
+                raise Problem("Нет заполнения для отмены.")
+            # Only rows still at the original batch revision can be reopened.
+            for key in revert:
+                db.execute("UPDATE counts SET done=0,rev=rev+1,changed=? WHERE run=? AND wh=? AND item=?",
+                           (now, run, wh, key))
+            db.execute("UPDATE batch_items SET reverted=1 WHERE run=? AND wh=? AND event=?",
+                       (run, wh, last))
+            return dict(changed=len(revert), rows=self.state(db, run))
+        chosen = zeros + (scanned if data.get("finishScans") is True else [])
+        if not chosen:
+            raise Problem("Нет позиций для заполнения.")
+        event = secrets.token_hex(16)
+        for key in chosen:
+            rev = rows.get(key, {}).get("rev", 0) + 1
+            db.execute("""INSERT INTO counts VALUES(?,?,?,'0','',1,?,?)
+                ON CONFLICT(run,wh,item) DO UPDATE SET done=1,rev=excluded.rev,changed=excluded.changed""",
+                (run, wh, key, rev, now))
+            db.execute("INSERT INTO batch_items(run,wh,scope,event,item,rev) VALUES(?,?,?,?,?,?)",
+                       (run, wh, group, event, key, rev))
+        return dict(changed=len(chosen), rows=self.state(db, run))
 
     def action(self, db, run, mode, data):
         op, wh = data["op"], data["wh"]
         if type(wh) is not int or wh not in (0, 1):
             raise ValueError()
+        if mode == "resolve" and op in ("preview", "finish_list", "undo_batch"):
+            return self.finish_list(db, run, data)
+        if mode == "resolve" and op == "match":
+            return self.match(db, run, data)
         if op not in ("identify", "scan", "save", "undo", "reopen"):
             raise ValueError()
         key = data.get("id")

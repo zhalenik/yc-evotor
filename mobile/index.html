@@ -45,11 +45,16 @@
  <section id="tasks" hidden>
   <select id="group" aria-label="Раздел сверки"></select>
   <div id="prompt"></div>
+  <div class="pairTools">
+   <button id="names" class="soft"></button>
+   <button id="packs" class="soft"></button>
+  </div>
  </section>
  <div class="filters"><button id="all">Все</button><button id="todo">Осталось</button><button id="finished">Готово</button><button id="review">Проверить</button></div>
  <div id="list"></div>
  <button hidden id="more" class="soft">Показать ещё</button>
  <footer><span id="stamp"></span><br>Записи сохраняются только в пересчёте.</footer>
+ <div id="closeBar" hidden><button id="finishList" class="primary">Завершить список</button></div>
 </main>
 <dialog id="modal"><div id="panel"></div></dialog>
 <div id="toast" role="status" hidden></div>

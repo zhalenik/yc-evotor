@@ -125,6 +125,19 @@ Deferred items stay pending and unknown codes require manual confirmation.
 The CSV includes both locations and a combined result after both are checked.
 Review all candidates before a separate stock adjustment.
 
+The reconciliation screen has a bulk finish preview per warehouse and
+optionally per group. It covers the whole selected group across pages.
+Confirm empty entries only after checking the entire physical area.
+Known scans can be finalized at their scanned quantities. Saved, deferred,
+reopened and unrecognized scans are protected. A concurrent change invalidates
+the preview. Undo reopens only unchanged records from the most recent batch
+in the same scope. The previous scan records are preserved.
+
+Product and pack comparisons have their own answers, shared between both
+warehouses. They never rename items or merge source records. Decisions,
+revisions and batch membership are stored in the mounted count database.
+The results CSV includes both the decision and the bulk completion flag.
+
 ## Tests and releases
 
 Install `requirements.txt` and run `python -m unittest -v`.

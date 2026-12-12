@@ -5,7 +5,12 @@ const el=(tag,cls,txt)=>{const a=document.createElement(tag);a.className=cls;a.t
 const num=x=>Number(x.toFixed(6)).toLocaleString("ru-RU",{maximumFractionDigits:6});
 let catalog,items,mode="recheck",wh=0,rows={},first={},filter="all",limit=50,busy=false,timer;
 const modes={recheck:"Повтор с камерой",spot:"Первый подсчёт",full:"Полная инвентаризация"};
-const batches={difference:"Разные остатки",name:"Сверить название",pack:"Уточнить фасовку",unpaired:"Без пары в YCLIENTS"};
+const batches={difference:"Разные остатки",name:"Один ли товар?",pack:"Уточнить фасовку",unpaired:"Без пары в YCLIENTS"};
+let matches={};
+const answers={same:"Один товар",different:"Разные товары",unsure:"Не уверен"};
+const canMatch=p=>resolving()&&["name","pack"].includes(p.category);
+const answerFor=p=>matches[p.id]?.answer;
+const pairText=p=>answers[answerFor(p)]||"Нет ответа";
 const resolving=()=>mode==="resolve";
 const view=m=>m==="resolve"?catalog.resolve:catalog;
 const held=r=>r.note.startsWith("Сверить:");
@@ -16,7 +21,8 @@ const bothReady=p=>[0,1].every(w=>complete(read(p.id,w)));
 function verdict(p){
  if(!bothReady(p))return "Нужны оба склада";
  const a=read(p.id,0),b=read(p.id,1),fact=total(a)+total(b);
- if(p.manual||a.note||b.note||[...a.scanned,...b.scanned].some(c=>!p.codes.includes(c)))return "Проверить вручную";
+ if(canMatch(p)&&answerFor(p)==="different")return "Разные товары";
+ if((p.manual&&answerFor(p)!=="same")||a.note||b.note||[...a.scanned,...b.scanned].some(c=>!p.codes.includes(c)))return "Проверить вручную";
  if(p.yc[0]===total(a)&&p.yc[1]===total(b))return "Совпало с YCLIENTS";
  if(p.yc[0]+p.yc[1]===fact)return "Проверить распределение";
  return fact===evQty(p)?"Совпало с Эвотором":"Нужна повторная проверка"
@@ -35,7 +41,7 @@ function previousLabel(id){
 }
 const name=p=>(mode==="spot"&&p.initialLabel)||p.label||p.name;
 const comparable=p=>p.factor===1&&p.unit==="шт"&&p.writeUnit==="шт";
-const flag=(p,r)=>r.note||p.manual||p.yc[wh]==null||r.scanned.some(code=>!p.codes.includes(code))||
+const flag=(p,r)=>r.note||(p.manual&&answerFor(p)!=="same")||p.yc[wh]==null||r.scanned.some(code=>!p.codes.includes(code))||
  (mode==="recheck"&&initial(p.id)?.done&&(initial(p.id).note||r.done&&total(r)!==total(initial(p.id))))||
  (r.done&&comparable(p)&&total(r)!==p.yc[wh]);
 const fmt=at=>new Date(at).toLocaleString("ru-RU",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",timeZone:"Europe/Moscow"});
@@ -45,7 +51,7 @@ function toast(s){
 }
 function gate(){
  $("modal").close();$("gate").hidden=false;$("app").hidden=true;
- catalog=null;items=null;rows={};first={};$("list").replaceChildren();$("panel").replaceChildren();$("query").value="";
+ catalog=null;items=null;rows={};first={};matches={};$("list").replaceChildren();$("panel").replaceChildren();$("query").value="";
 }
 async function rpc(op,body={}){
  const res=await fetch("api",{method:"POST",headers:{"Content-Type":"application/json","X-Count":"1"},
@@ -73,6 +79,7 @@ function setRows(data){for(const r of data)rows[r.wh+":"+r.id]=r}
 async function resync(next=mode){
  const saved=await rpc("state",{mode:next});
  const prior=next==="recheck"?await rpc("state",{mode:"spot"}):[];
+ matches=next==="resolve"?await rpc("matches",{mode:next}):{};
  first=Object.fromEntries(prior.map(r=>[r.wh+":"+r.id,r]));
  mode=next;items=new Map(view(mode).items.map(p=>[p.id,p]));
  rows={};setRows(saved);$("modal").close();
@@ -95,7 +102,7 @@ $("login").onsubmit=e=>{e.preventDefault();run(async()=>{
 })};
 function reset(){filter=resolving()?"todo":"all";$("group").value="";$("query").value="";limit=50;render();window.scrollTo(0,0)}
 function renderQueue(all){
- $("both").hidden=$("tasks").hidden=!resolving();
+ $("closeBar").hidden=$("both").hidden=$("tasks").hidden=!resolving();
  if(!resolving())return;
  const both=all.filter(bothReady).length,wait=all.filter(p=>held(read(p.id))).length;
  $("both").textContent="Оба склада · "+both+" из "+all.length+(wait?"   /   Отложено здесь · "+wait:"");
@@ -106,9 +113,19 @@ function renderQueue(all){
    if(group.length)select.add(new Option(title+" · "+group.filter(p=>complete(read(p.id))).length+" из "+group.length,id))
  }
  select.value=selected;
+ for(const [id,kind,label] of [["names","name","Пары"],["packs","pack","Фасовка"]]){
+   const list=all.filter(p=>p.category===kind),answered=list.filter(p=>answerFor(p)).length;
+   $(id).hidden=!list.length;$(id).textContent=label+" · "+answered+" из "+list.length;
+   $(id).onclick=()=>openPairs(kind)
+ }
+ const close=$("finishList"),blocked=$("query").value.trim()||!["all","todo"].includes(filter);
+ const left=all.filter(p=>(!selected||p.category===selected)&&!ready(read(p.id))).length;
+ close.disabled=!!blocked;
+ close.textContent=blocked?"Для завершения сбросьте поиск и откройте «Все»":
+  (left?(selected?"Завершить раздел":"Завершить список"):"Проверить заполнение")+" · "+stock();
  const pending=all.some(p=>!complete(read(p.id)));
  $("prompt").textContent=!pending?(both===all.length?"Оба склада пройдены. Результаты сохранены.":"Перейдите на склад «"+catalog.warehouses[1-wh]+"»."):
-   "Считайте только "+(wh?"то, что у мастеров.":"витрину и запас на продажу.")+" Если товара нет, сохраните 0. Сомневаетесь — отложите."
+   "Считайте только "+(wh?"то, что у мастеров.":"витрину и запас на продажу.")+" Нули можно поставить разом при завершении. Сомневаетесь — отложите."
 }
 function render(){
  const all=scope(),done=all.filter(p=>ready(read(p.id))).length;
@@ -139,6 +156,8 @@ function render(){
    const hint=p.manual?"Проверить название и объём":!p.yc.some(x=>x!=null)?"Только в Эвоторе":p.codes.length?"Код …"+p.codes[0].slice(-6):"Вручную · "+(p.category||"без кода");
    title.append(el("small",held(r)?"issue":"",held(r)?"Отложено · "+r.note.slice(8):r.done?"Готово":r.marks?"Сканирование начато":resolving()?batches[p.category]+(p.article?" · "+p.article:""):hint));
    if(resolving()&&complete(read(p.id,1-wh)))title.append(el("small","lineage",bothReady(p)?verdict(p):"Второй склад проверен"));
+   if(canMatch(p))title.append(el("small","prior","Пара · "+pairText(p)));
+   if(resolving()&&r.batch)title.append(el("small","lineage",r.marks?"Завершено по маркам":"Ноль при завершении"));
    if(mode==="recheck"&&initial(p.id)?.done)title.append(el("small","prior",previousLabel(p.id)));
    b.append(title);
    if(r.done||r.marks)b.append(el("span","pill"+(flag(p,r)?" warn":""),r.note.startsWith("Сверить:")?"?":num(total(r))+" "+p.unit));
@@ -174,11 +193,14 @@ function info(p){
 }
 function detail(p){
  const r=read(p.id);
+ const matchBtn=canMatch(p)?'<button id="comparePair" class="soft answer">Сравнить карточки · '+esc(pairText(p))+'</button>':"";
  const intro='<p>'+esc(stock())+' · '+esc(p.unit)+'</p>'+
+   matchBtn+
    (mode==="recheck"?'<div class="prior"><strong>'+esc(previousLabel(p.id))+'</strong><br>Повтор считаем с нуля. Первое количество не прибавляется.</div>':'')+
    (resolving()?'<div class="notice'+(p.manual?' warn':'')+'">'+esc(p.hint)+'</div>':p.manual?'<div class="notice">Проверьте название и объём на упаковке. Связь между каталогами предварительная.</div>':'');
  if(r.done){
    panel(name(p),intro+'<div class="tone"><strong>'+(r.note.startsWith("Сверить:")?"На проверке":"Посчитано "+num(total(r))+" "+esc(p.unit))+'</strong><p>'+esc(r.note)+'</p></div><button id="edit" class="soft">Исправить подсчёт</button>'+info(p));
+   if(matchBtn)$("comparePair").onclick=()=>openPairs(p.category,p);
    $("edit").onclick=()=>run(async()=>{await change(p,"reopen");detail(p)});return
  }
  const unusual=!comparable(p);
@@ -195,6 +217,7 @@ function detail(p){
    $("finish").textContent=Number.isFinite(q)&&q>=0?"Готово · "+num(r.marks+q)+" "+p.unit:"Проверьте количество"
  };$("extra").oninput=update;update();
  const dirty=()=>$("extra").value!==r.extra||$("note").value!==r.note.replace(/^Сверить: /,"");
+ if(matchBtn)$("comparePair").onclick=()=>{if(!dirty()||confirm("Несохранённые поля будут сброшены. Открыть сравнение?"))openPairs(p.category,p)};
  $("scanHere").onclick=()=>{if(!dirty()||confirm("Несохранённые поля будут сброшены. Открыть камеру?"))camera(p)};
  if(r.marks)$("undo").onclick=()=>run(async()=>{
    if(!confirm("Убрать последнюю отсканированную упаковку? Несохранённые поля будут сброшены."))return;
@@ -253,18 +276,81 @@ function scanner(p,message=""){
  $("send").onclick=send;if(p)$("back").onclick=()=>{if(!busy)detail(p)}
 }
 $("scanBtn").onclick=()=>camera();
+function openPairs(kind,from){
+ const options=scope().filter(p=>p.category===kind);
+ const first=from||options.find(p=>!answerFor(p))||options[0];
+ if(!first)return;
+ const show=p=>{
+   const index=options.indexOf(p),current=answerFor(p);
+   const block=(source,title,article)=>'<div class="compare"><small>'+esc(source)+'</small>'+esc(title)+
+     (article?'<aside>Артикул '+esc(article)+'</aside>':'')+'</div>';
+   const help=kind==="pack"?"Сверьте число штук, объём и состав набора.":"Сверьте линейку, средство и объём. Регистр букв не важен. Пометка «проф.» означает использование у мастеров.";
+   panel(kind==="pack"?"Одинаковая фасовка?":"Это один товар?",
+    '<p class="small">'+help+' Ответ общий для двух складов. Названия и остатки в базах сохранятся без изменений.</p>'+
+    block("YCLIENTS",p.name,p.article)+p.cards.map(c=>block("Эвотор",c.name,c.article)).join("")+
+    '<div class="prior">'+esc(kind==="pack"?"Если состав упаковки пока неизвестен, выберите «Не уверен».":p.hint.includes("разные штрихкоды")?"Штрихкоды различаются. Сверьте упаковку. При сомнении выберите «Не уверен».":"Выберите, относятся ли обе карточки к одному средству в одной фасовке.")+'</div>'+
+    Object.entries(answers).map(([id,title])=>'<button id="answer-'+id+'" class="'+(id==="same"?"primary":"soft")+
+    (current===id?" chosen":"")+'" aria-pressed="'+(current===id)+'">'+(current===id?"✓ ":"")+esc(title)+'</button>').join("")+
+    '<div class="pairNav"><button id="prevPair">‹ Назад</button><strong>'+(index+1)+' из '+options.length+'</strong><button id="nextPair">Далее ›</button></div>');
+   $("prevPair").disabled=index===0;$("nextPair").disabled=index===options.length-1;
+   $("prevPair").onclick=()=>{if(!busy)show(options[index-1])};
+   $("nextPair").onclick=()=>{if(!busy)show(options[index+1])};
+   for(const id of Object.keys(answers))$("answer-"+id).onclick=()=>run(async()=>{
+     matches=await rpc("match",{id:p.id,answer:id,rev:matches[p.id]?.rev||0});
+     render();
+     if(from){detail(from);return}
+     const next=options.slice(index+1).concat(options.slice(0,index)).find(x=>!answerFor(x));
+     if(next)show(next);
+     else{$("modal").close();toast("Ответы сохранены для обоих складов.")}
+   })
+ };
+ show(first)
+}
+$("finishList").onclick=()=>run(async()=>{
+ const group=$("group").value,where=wh;
+ const data=await rpc("preview",{group});
+ if(where!==wh||group!==$("group").value||$("finishList").disabled)return;
+ const explain=(keys,label)=>keys.length?'<details><summary>'+esc(label)+' · '+keys.length+
+   '</summary><ol class="batchList">'+keys.map(k=>'<li>'+esc(name(items.get(k)))+'</li>').join("")+'</ol></details>':"";
+ panel("Завершить пересчёт?",'<p><strong>'+esc(stock())+' · '+esc(batches[group]||"Весь список")+'</strong> · '+data.size+' поз.</p>'+
+   '<div class="notice">После полного обхода склада можно поставить 0 всем нетронутым позициям. Учитывается весь выбранный раздел, включая строки за кнопкой «Показать ещё».</div>'+
+   explain(data.zeros,"Получат ноль")+explain(data.scanned,"Есть сканы без подтверждения")+
+   (data.scanned.length?'<label class="optIn"><input type="checkbox" id="includeMarks" checked>Завершить и по сканам · '+data.marks+' шт. Их количество сохранится.</label>':'')+
+   explain(data.pending,"Останутся на проверке")+
+   '<p class="small">Ручные результаты, отложенные позиции и второй склад не изменятся. Ответы по парам остаются отдельными. Данные не отправляются в Эвотор и YCLIENTS.</p>'+
+   (data.zeros.length||data.scanned.length?'<button id="applyBatch" class="primary"></button>':'<p>Пустых позиций для заполнения нет.</p>')+
+   (data.revert.length?'<button id="undoBatch" class="danger">Отменить последнее заполнение · '+data.revert.length+'</button>':'')+
+   '<button id="cancelBatch" class="soft">Вернуться к списку</button>');
+ const apply=undo=>run(async()=>{
+   if(undo&&!confirm("Открыть заново позиции последнего заполнения на складе «"+stock()+"»? Сканы и последующие правки сохранятся."))return;
+   const result=await rpc(undo?"undo_batch":"finish_list",{wh:where,group,stamp:data.stamp,finishScans:!!$("includeMarks")?.checked});
+   rows={};setRows(result.rows);$("modal").close();filter="todo";limit=50;render();window.scrollTo(0,0);
+   toast((undo?"Открыто заново · ":"Завершено · ")+result.changed+" поз.")
+ });
+ if($("applyBatch")){
+   const update=()=>{
+     const n=data.zeros.length+($("includeMarks")?.checked?data.scanned.length:0);
+     $("applyBatch").disabled=!n;
+     $("applyBatch").textContent="Завершить "+n+" поз. · ноль у "+data.zeros.length
+   };
+   if($("includeMarks"))$("includeMarks").onchange=update;
+   update();$("applyBatch").onclick=()=>apply(false)
+ }
+ if($("undoBatch"))$("undoBatch").onclick=()=>apply(true);
+ $("cancelBatch").onclick=()=>{if(!busy)$("modal").close()}
+});
 function csv(){
  const heading=["Склад","ID","Название","Статус","По маркам","Вручную","Всего","Ед.","Остаток YC (API)","Эвотор по карточкам","GTIN каталога","GTIN сканов","Комментарий","Изменено (МСК)"];
  const safe=v=>{let s=String(v??"");if(typeof v==="string"&&/^\s*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'};
  const lines=[heading];
- if(resolving())heading.push("Раздел","Артикул YC","Факт по обоим складам","Эвотор всего","Результат");
+ if(resolving())heading.push("Раздел","Артикул YC","Факт по обоим складам","Эвотор всего","Результат","Ответ по паре","Завершение списком");
  if(mode==="recheck")heading.push("Исходное название","Первый подсчёт","Примечание первого подсчёта","Повтор минус первый");
  for(const p of scope())for(const w of [0,1]){
    const r=read(p.id,w),hold=r.note.startsWith("Сверить:");
    lines.push([catalog.warehouses[w],p.id,name(p),hold?"Проверить":r.done?"Готово":r.rev?"В работе":"Не считали",
      r.marks,r.extra,r.done&&!hold?total(r):"",p.unit,p.yc[w],p.cards.map(c=>c.id+" = "+c.qty).join(" / "),
      p.codes.join(" / "),[...new Set(r.scanned)].join(" / "),r.note,r.changed?fmt(r.changed*1000):""])
-   if(resolving())lines.at(-1).push(batches[p.category],p.article,bothReady(p)?total(read(p.id,0))+total(read(p.id,1)):"",evQty(p),verdict(p));
+   if(resolving())lines.at(-1).push(batches[p.category],p.article,bothReady(p)?total(read(p.id,0))+total(read(p.id,1)):"",evQty(p),verdict(p),canMatch(p)?pairText(p):"",r.batch?"Да":"");
    if(mode==="recheck"){
      const a=initial(p.id,w);
      const compare=a?.done&&!needsReview(p,a)&&r.done&&!hold;
@@ -295,7 +381,8 @@ $("guideBtn").onclick=()=>{
   '<li>Нажмите на товар, сверьте название и объём. Выберите «Сканировать камерой» и разрешите доступ. Наведите рамку на квадратную марку.</li>'+
   '<li>Дождитесь «Учтено +1», затем нажмите «Следующая упаковка». Можно также выбрать фото. Если марка одна на весь набор, отложите его для проверки.</li>'+
   '<li>Нажмите «К количеству». Вручную добавьте только упаковки, которые не попали в число по маркам. Открытые флаконы отметьте в примечании.</li>'+
-  '<li>Нажмите «Готово». Нет товара — подтвердите 0. Сомневаетесь — напишите причину и отложите для проверки.</li>'+
+  '<li>Нажмите «Готово». Сомневаетесь — напишите причину и отложите для проверки.</li>'+
+  (resolving()?'<li>Когда проверили весь склад, выберите «Весь список» и нажмите «Завершить список». Разверните список нулей, проверьте его и подтвердите. Для одного раздела выберите его в списке.</li><li>Кнопки «Пары» и «Фасовка» открывают сравнение двух карточек. На каждый вопрос ответьте один раз для обоих складов.</li>':'<li>Если товара нет, подтвердите 0.</li>')+
   '<li>Выберите «'+esc(catalog.warehouses[1])+'» и пройдите тот же список у мастеров. Одну упаковку нельзя посчитать дважды.</li></ol>'+
   '<div class="notice">Записи не меняют склад в учётных системах и не выводят марки из оборота.</div>')
 };

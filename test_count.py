@@ -20,6 +20,86 @@ MARK = "01" + CODE + "21ABC123"
 
 
 class CountTests(unittest.TestCase):
+    def open_list(self):
+        labels = ["difference", "difference", "difference", "name", "pack", "unpaired"]
+        rows = [dict(id=str(i), category=g, codes=[CODE] if i == 1 else [])
+                for i, g in enumerate(labels)]
+        spec = dict(base="v", version="a" * 20, otherCodes=[], items=rows)
+        (self.directory / "reconcile.enc").write_bytes(self.cipher.encrypt(json.dumps(spec).encode()))
+        self.app = CountApp(self.directory, self.cipher)
+        self.app.sessions["test"] = float("inf")
+        self.cookie = "__Secure-stock=test"
+        return dict(version=spec["version"], mode="resolve", group="")
+
+    def test_bulk_scope_scan_protection_and_undo(self):
+        ctx = self.open_list()
+        self.request("save", id="0", extra="3", note="", **ctx)
+        self.request("scan", id="1", raw=MARK, **ctx)
+        self.request("save", id="3", extra="0", note="Сверить: упаковка", **ctx)
+        self.request("save", id="4", extra="2", note="одна открыта", **ctx)
+        self.request("reopen", id="4", rev=1, **ctx)
+        self.request("save", id="2", wh=1, extra="1", note="", **ctx)
+        plan = self.request("preview", **ctx)
+        self.assertEqual(plan["zeros"], ["2", "5"])
+        self.assertEqual(plan["pending"], ["3", "4"])
+        self.assertEqual(plan["scanned"], ["1"])
+        self.request("finish_list", 409, wh=1, stamp=plan["stamp"], **ctx)
+        self.request("finish_list", 409, stamp=plan["stamp"], **dict(ctx, group="pack"))
+        result = self.request("finish_list", stamp=plan["stamp"], finishScans=True, **ctx)
+        self.assertEqual(result["changed"], 3)
+        self.request("finish_list", 409, stamp=plan["stamp"], **ctx)
+        current = {(r["id"], r["wh"]): r for r in result["rows"]}
+        self.assertEqual(current["0", 0]["extra"], "3")
+        self.assertEqual(current["1", 0]["marks"], 1)
+        self.assertTrue(current["1", 0]["done"])
+        self.assertEqual(current["2", 1]["extra"], "1")
+        self.assertFalse(current["3", 0]["batch"])
+        self.assertFalse(current["4", 0]["done"])
+        self.assertTrue(current["5", 0]["batch"])
+        self.request("reopen", id="2", rev=1, **ctx)
+        self.request("save", id="2", rev=2, extra="7", note="", **ctx)
+        after = self.request("preview", **ctx)
+        self.assertEqual(after["revert"], ["1", "5"])
+        undo = self.request("undo_batch", stamp=after["stamp"], **ctx)
+        self.assertEqual(undo["changed"], 2)
+        self.assertFalse(any(r["batch"] for r in undo["rows"]))
+        self.assertEqual(sum(r["marks"] for r in undo["rows"]), 1)
+        self.assertEqual(next(r["extra"] for r in undo["rows"] if r["id"]=="2" and r["wh"]==0), "7")
+        self.assertEqual(self.request("preview", **ctx)["zeros"], ["5"])
+        self.request("scan", 409, id="1", wh=1, raw=MARK, **ctx)
+
+    def test_batch_does_not_cover_other_groups_or_concurrent_edits(self):
+        ctx = self.open_list()
+        ctx["group"] = "difference"
+        plan = self.request("preview", **ctx)
+        self.request("scan", id="1", raw=MARK, **ctx)
+        self.request("finish_list", 409, stamp=plan["stamp"], **ctx)
+        self.assertEqual(len(self.request("state", **ctx)), 1)
+        plan = self.request("preview", **ctx)
+        out = self.request("finish_list", stamp=plan["stamp"], finishScans=False, **ctx)
+        self.assertEqual({r["id"] for r in out["rows"] if r["done"]}, {"0", "2"})
+        self.assertEqual(len(out["rows"]), 3)
+        self.request("preview", 400, **dict(ctx, group="invalid"))
+        self.request("finish_list", 400, mode="full", group="")
+
+    def test_pair_decisions_are_independent_of_stock(self):
+        ctx = self.open_list()
+        self.request("match", id="3", answer="same", **ctx)
+        self.request("match", 409, id="3", answer="different", wh=1, **ctx)
+        self.request("match", id="4", answer="unsure", **ctx)
+        self.request("match", 400, id="0", answer="same", **ctx)
+        self.request("match", 400, id="3", answer="both", **ctx)
+        self.assertEqual(self.request("state", **ctx), [])
+        self.request("match", id="3", answer="different", wh=1, rev=1, **ctx)
+        plan = self.request("preview", **ctx)
+        self.request("finish_list", stamp=plan["stamp"], **ctx)
+        self.open_list()
+        self.assertEqual(self.request("matches", **ctx),
+                         {"3": {"answer": "different", "rev": 2}, "4": {"answer": "unsure", "rev": 1}})
+        self.assertEqual(self.request("preview", wh=1, **ctx)["size"], 6)
+        self.assertEqual(len(self.request("preview", wh=1, **ctx)["zeros"]), 6)
+        self.assertEqual(self.request("state", mode="recheck"), [])
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir=os.environ.get("TEST_STORAGE_DIR"))
         self.addCleanup(tmp.cleanup)

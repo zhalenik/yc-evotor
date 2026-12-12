@@ -28,6 +28,23 @@ dialog{border:none;border-radius:24px;padding:0;max-width:550px;width:calc(100% 
 .card .lineage{color:var(--green);font-size:12px}
 #panel .reviewItem{border-top:1px solid var(--line);padding:12px 0;font-size:15px}
 #panel .reviewItem small{margin-top:4px}
+.pairTools{display:flex;gap:6px;margin:6px 0}
+.pairTools button{flex:1;padding:8px 4px;font-size:13px;border:1px solid #cde2da;background:white}
+#closeBar{position:sticky;bottom:0;background:#f4f6f3;padding:9px 0 max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line);z-index:1}
+#finishList{width:100%;font-size:15px}
+#finishList:disabled{background:#dde7e2;color:#43554e;opacity:1;font-size:14px}
+.compare{background:#f1f5f2;border-radius:14px;margin:9px 0;padding:13px;font-size:15px;overflow-wrap:anywhere}
+.compare small{color:#246154;font-weight:650;margin-bottom:5px}
+.compare aside{font-size:13px;color:var(--sub);margin-top:5px}
+.pairNav{display:flex;align-items:center;justify-content:space-between;margin-top:12px}
+.pairNav button{color:var(--green)}
+.pairNav strong{font-size:14px}
+#panel .chosen{outline:2px solid #147060;outline-offset:1px}
+#panel .optIn{display:flex;align-items:center;gap:12px;padding:12px;background:#eef5f0;border-radius:12px}
+.optIn input{margin:0;width:22px;height:22px;min-height:22px;flex-shrink:0;accent-color:var(--green)}
+.batchList{padding-left:20px;max-height:28dvh;overflow:auto;font-size:14px;overflow-wrap:anywhere}
+.batchList li{margin:4px 0}
+#panel>.answer{width:100%;margin-top:6px}
 .cameraMeta,.cameraTools{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:10px 0}
 .cameraMeta{font-size:14px;color:var(--sub)}
 .cameraMeta strong{color:var(--green)}

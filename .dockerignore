@@ -10,3 +10,10 @@
 !audit_stock.py
 !probe_product.py
 !test_inventory.py
+!count_app.py
+!prepare_count.py
+!test_count.py
+!mobile/
+!mobile/index.html
+!mobile/ui.js
+!mobile/style.css

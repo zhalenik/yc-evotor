@@ -1,0 +1,106 @@
+import io
+import json
+import os
+import secrets
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+from cryptography.fernet import Fernet
+
+from count_app import CountApp, Problem, parse_code
+from prepare_count import assemble, protect
+from read_yclients import inventory
+
+CODE = "04006381333931"
+MARK = "01" + CODE + "21ABC123"
+
+
+class CountTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=os.environ.get("TEST_STORAGE_DIR"))
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+        self.cipher = Fernet(Fernet.generate_key())
+        password = secrets.token_urlsafe(24)
+        self.sheet = dict(version="v", warehouses=["one", "two"], spot=["a"], items=[
+            dict(id="a", codes=[CODE]), dict(id="b", codes=[])])
+        (self.directory / "counts.enc").write_bytes(self.cipher.encrypt(protect(self.sheet, password)))
+        self.app = CountApp(self.directory, self.cipher)
+        self.cookie = ""
+        self.request("login", password=password)
+
+    def request(self, op, status=200, **args):
+        body = json.dumps(dict(dict(op=op, mode="spot", wh=0, id="a", rev=0, version="v",
+                                    event=secrets.token_hex(16)), **args)).encode()
+        env = dict(PATH_INFO="/inventory/api", REQUEST_METHOD="POST", HTTP_COOKIE=self.cookie,
+                   CONTENT_TYPE="application/json", HTTP_X_COUNT="1", CONTENT_LENGTH=str(len(body)))
+        env["wsgi.input"] = io.BytesIO(body)
+
+        def start(response, fields):
+            self.assertEqual(int(response[:3]), status)
+            for k, v in fields:
+                if k == "Set-Cookie":
+                    self.assertIn("HttpOnly; Secure; SameSite=Strict", v)
+                    self.cookie = v.split(";")[0]
+        return json.loads(b"".join(self.app(env, start)))
+
+    def test_api_protection_and_no_provider_credentials(self):
+        self.assertEqual(self.request("catalog"), self.sheet)
+        self.request("logout")
+        self.request("catalog", 401)
+        self.request("login", 401, password="invalid")
+
+    def test_serial_once_across_warehouses_and_restart(self):
+        self.assertTrue(self.request("identify", raw=MARK)["marked"])
+        self.assertFalse(self.request("identify", raw=CODE)["marked"])
+        self.request("scan", raw=MARK + "\x1d93abcd")
+        self.request("scan", 409, wh=1, raw=MARK + "93abcd")
+        self.request("scan", 409, rev=1, raw=CODE)
+        self.request("scan", rev=0, raw=MARK, mode="full")
+        self.request("undo", rev=1)
+        self.request("scan", wh=1, raw=MARK)
+        self.app = CountApp(self.directory, self.cipher)
+        with closing(sqlite3.connect(self.app.path)) as db:
+            result = self.app.state(db, "v:spot", 1, "a")
+            self.assertEqual(result[0]["marks"], 1)
+        self.assertNotIn(b"ABC123", self.app.path.read_bytes())
+
+    def test_zero_distinct_from_unchecked_and_stale_edits_blocked(self):
+        self.assertEqual(self.request("state"), [])
+        event = secrets.token_hex(16)
+        self.request("save", extra="0", note="", event=event)
+        self.assertTrue(self.request("save", extra="0", note="", event=event)["repeat"])
+        self.request("save", 409, extra="2", note="")
+        self.request("save", 400, id="b", extra="2", note="")
+        self.request("reopen", rev=1)
+        self.request("save", 409, extra="-1", note="", rev=2)
+        self.request("save", 409, extra="1", note=MARK, rev=2)
+        self.request("save", extra="0,5", note="opened", rev=2)
+        self.assertEqual(self.request("state")[0]["extra"], "0.5")
+        self.assertEqual(self.request("state", mode="full"), [])
+
+    def test_code_profiles(self):
+        for suffix in ["", "\x1d93abcd", "93abcd", "91abcd92" + "A" * 44]:
+            self.assertEqual(parse_code("]d2" + MARK + suffix), (CODE, "ABC123"))
+        for raw in ["", "4006381333932", MARK + "??", "01" + CODE + "21АЛЬФА1"]:
+            with self.assertRaises(Problem):
+                parse_code(raw)
+
+    @patch("read_yclients.time.sleep")
+    @patch("read_yclients.fetch")
+    def test_warehouse_amounts_and_duplicate_cards(self, fetch, sleep):
+        fetch.side_effect = [{"user_token": "temporary"}, [{"id": 1}],
+                             [{"id": 2, "for_sale": 0, "title": "B"}, {"id": 3, "for_sale": 1, "title": "A"}],
+                             [{"good_id": 1, "barcode": CODE, "title": "sample", "unit_equals": 1,
+                               "actual_amounts": [{"storage_id": 2, "amount": 4}, {"storage_id": 3, "amount": 0}]}], []]
+        yc = inventory("example", "user", "hidden", include_all=True)
+        ev = dict(at="now", rows=[dict(uuid=k, name="example", barCodes=[CODE]) for k in ["a", "b"]])
+        data = assemble(yc, ev, [dict(uuid="a", good_id=1, label="sample")])
+        self.assertEqual(data["warehouses"], ["A", "B"])
+        self.assertEqual(data["items"][0]["yc"], [0, 4])
+        self.assertEqual(len(data["items"][0]["cards"]), 2)
+        self.assertEqual(data["spot"], ["y1"])

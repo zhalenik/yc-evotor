@@ -11,6 +11,7 @@ from http import HTTPStatus
 from pathlib import Path
 
 from cryptography.fernet import Fernet
+from count_app import CountApp, PREFIX
 
 
 MAX_BODY = 32 * 1024
@@ -42,6 +43,12 @@ def make_app():
         if row:
             cipher.decrypt(row[0])
 
+    try:
+        counts = CountApp(path.parent, cipher)
+    except Exception:
+        print("Count snapshot unavailable", file=sys.stderr, flush=True)
+        counts = None
+
     def app(env, start_response):
         def finish(status, *headers):
             start_response(f"{status} {HTTPStatus(status).phrase}", [
@@ -50,6 +57,10 @@ def make_app():
             return [b""]
 
         method = env["REQUEST_METHOD"]
+        if env["PATH_INFO"] == PREFIX.rstrip("/"):
+            return finish(308, ("Location", PREFIX))
+        if env["PATH_INFO"].startswith(PREFIX):
+            return counts(env, start_response) if counts else finish(503)
         if env["PATH_INFO"] == "/healthz" and method == "GET":
             return finish(200)
         if env["PATH_INFO"] != CALLBACK:

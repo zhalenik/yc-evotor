@@ -6,7 +6,8 @@ Match the username and password in the developer portal to the receiver configur
 
 The request contains string fields `userId` and `token`. HTTP 200 confirms a committed
 SQLite transaction. Another delivery for the same user updates that user's encrypted
-token. The HTTP interface exposes only the callback and a liveness check at `/healthz`.
+token. The receiver also serves the liveness check at `/healthz` and an optional
+phone inventory interface at `/inventory/`.
 [Webhook contract](https://developer.evotor.ru/docs/rest_api_webhooks_post_user_token.html)
 
 ## Container
@@ -65,6 +66,35 @@ or the temporary result of `instance_key`.
 
 `probe_product.new_probe` prepares a single disabled test item without barcodes
 or stock. It performs no requests. No inventory write route is exposed.
+
+## Physical counts
+
+The mobile app runs inside the existing receiver behind same-origin HTTPS.
+Forward the whole `/inventory/` prefix without rewriting it. Disable proxy
+request-body logging. Keep the existing private volume and encryption key.
+The inventory API stays closed until a snapshot is present at startup.
+
+1. Export `read_yclients.py --all-warehouses` to a private JSON file. Two
+   warehouses are expected. Supply a separate exchange export with `at` and
+   `rows` holding product records, plus a reviewed JSON list of spot checks
+   with `uuid`, `good_id` and `label` per item. Never include full marks.
+2. With the receiver key available privately in the environment, run
+   `python prepare_count.py private/yc.json private/cards.json private/focus.json private/counts.enc`.
+   Use a dedicated random passphrase and keep it outside source control.
+3. Install the encrypted file as `counts.enc` beside the token DB and restart
+   the container. Preserve `counts.sqlite3`, the encrypted snapshot and the key
+   together. A newly generated snapshot starts independent spot and full counts.
+   Export both modes before replacing the file. Old counts remain keyed to the
+   previous snapshot and can be reopened by restoring that encrypted file.
+
+Scan a supported GS1 Data Matrix with a keyboard-mode scanner and Enter.
+The supported cosmetics profile uses a six-character serial. A linear
+barcode only identifies the item. Duplicate protection uses a keyed digest
+across both locations in each run. Counts have optimistic revision checks.
+Manual quantity is additional to scanned units. The secondary store can
+contain opened packs. Record their state and unit in the note. Review all
+ambiguous matches and unit conversions before taking further action.
+The count UI has no provider write operations. The snapshot is static.
 
 ## Tests and releases
 

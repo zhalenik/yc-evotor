@@ -71,7 +71,7 @@ def fetch(partner, path, *, session=None, credentials=None):
     return envelope.get("data")
 
 
-def inventory(partner, login, password, company_id=None):
+def inventory(partner, login, password, company_id=None, *, include_all=False):
     if not login or not password:
         raise InventoryError("Both login and password are required.")
     auth = fetch(partner, "auth", credentials={"login": login, "password": password})
@@ -86,7 +86,11 @@ def inventory(partner, login, password, company_id=None):
         selected = identifier(company_id)
         companies = [r for r in companies if identifier(r.get("id")) == selected]
     cid = identifier(single(companies, "Company").get("id"))
-    stores = [s for s in get(f"storages/{cid}") if str(s.get("for_sale")) in ("1", "True")]
+    warehouses = get(f"storages/{cid}")
+    labels = {identifier(r.get("id")): r.get("title") for r in warehouses}
+    if len(labels) != len(warehouses):
+        raise InventoryError("Duplicate warehouse ID.")
+    stores = [s for s in warehouses if str(s.get("for_sale")) in ("1", "True")]
     sid = identifier(single(stores, "Default retail warehouse").get("id"))
     goods = {}
     for page in range(1, 1002):
@@ -107,16 +111,35 @@ def inventory(partner, login, password, company_id=None):
                 "service_unit_short_title", "unit_equals", "cost", "is_goods_mark_enabled",
             )}
             goods[gid] = dict(row, amount=value)
+            if include_all:
+                stock = dict.fromkeys(labels)
+                seen = set()
+                for entry in objects(item.get("actual_amounts", [])):
+                    key = identifier(entry.get("storage_id"))
+                    if key not in stock:
+                        continue
+                    if key in seen:
+                        raise InventoryError("Duplicate warehouse quantity.")
+                    seen.add(key)
+                    qty = entry.get("amount")
+                    if qty is not None and (type(qty) not in (int, float) or not math.isfinite(qty)):
+                        raise InventoryError("Invalid warehouse quantity.")
+                    stock[key] = qty
+                goods[gid]["stock"] = stock
         time.sleep(0.25)
     else:
         raise InventoryError("Pagination limit reached. No partial export.")
-    return {"at": datetime.now(timezone.utc).isoformat(), "company_id": cid,
-            "storage_id": sid, "rows": list(goods.values())}
+    result = {"at": datetime.now(timezone.utc).isoformat(), "company_id": cid,
+              "storage_id": sid, "rows": list(goods.values())}
+    if include_all:
+        result["warehouses"] = labels
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--company-id")
+    parser.add_argument("--all-warehouses", action="store_true")
     parser.add_argument("--output", type=Path, help="New private JSON file")
     args = parser.parse_args()
     if not sys.stdin.isatty():
@@ -125,7 +148,7 @@ def main():
         warnings.simplefilter("error", getpass.GetPassWarning)
         report = inventory(getpass.getpass("Legacy partner token: "),
                            getpass.getpass("User login: "), getpass.getpass("Password: "),
-                           args.company_id)
+                           args.company_id, include_all=args.all_warehouses)
     if args.output:
         os.umask(0o077)
         with args.output.open("x", encoding="utf-8") as file:

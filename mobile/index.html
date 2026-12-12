@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#113f3b">
+<title>Пересчёт · Склад</title>
+<link rel="stylesheet" href="style.css">
+<script src="ui.js" defer></script>
+</head>
+<body>
+<svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
+<symbol id="scanIcon" viewBox="0 0 24 24"><path d="M3 8V5q0-2 2-2h3m8 0h3q2 0 2 2v3M3 16v3q0 2 2 2h3m8 0h3q2 0 2-2v-3M7 8v8m3-8v8m4-8v8m3-8v8"/></symbol>
+<symbol id="searchIcon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/></symbol>
+</svg>
+<section id="gate" hidden>
+ <form id="login">
+ <div class="sigil"><svg><use href="#scanIcon"/></svg></div>
+ <p class="eyebrow">Инвентаризация</p><h1>Пересчёт склада</h1>
+ <p>Войдите с паролем для пересчёта.</p>
+ <label>Пароль<input id="password" type="password" autocomplete="current-password" required></label>
+ <button class="primary">Войти</button>
+ <p id="loginError" class="error" role="alert"></p>
+ </form>
+</section>
+<main id="app" hidden>
+ <header><div class="brand"><svg><use href="#scanIcon"/></svg> Пересчёт</div>
+ <button id="guideBtn">Как считать</button><button id="menuBtn" aria-label="Меню">•••</button></header>
+ <section class="summary">
+  <div class="spread"><div><p class="eyebrow" id="scope">Выборочный</p><h1 id="whTitle"></h1></div>
+    <div class="progressNum" id="fraction"></div></div>
+  <progress id="progress" max="1" value="0" aria-label="Проверено"></progress>
+  <div class="spread"><span id="remain"></span><span id="done"></span></div>
+ </section>
+ <div class="pin">
+  <nav id="warehouses" aria-label="Выберите склад"><button id="w0"></button><button id="w1"></button></nav>
+  <div class="searchRow"><label class="search"><svg><use href="#searchIcon"/></svg>
+   <input id="query" type="search" placeholder="Название или код" aria-label="Поиск"></label>
+   <button id="scanBtn" class="primary"><svg><use href="#scanIcon"/></svg>Сканер</button>
+  </div>
+ </div>
+ <div class="filters"><button id="all">Все</button><button id="todo">Осталось</button><button id="finished">Готово</button><button id="review">Проверить</button></div>
+ <div id="list"></div>
+ <button hidden id="more" class="soft">Показать ещё</button>
+ <footer><span id="stamp"></span><br>Записи сохраняются только в пересчёте.</footer>
+</main>
+<dialog id="modal"><div id="panel"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>

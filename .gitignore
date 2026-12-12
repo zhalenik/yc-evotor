@@ -12,5 +12,8 @@
 data/
 private/
 *.json
+*.enc
+*.csv
+*.xlsx
 __pycache__/
 .venv/

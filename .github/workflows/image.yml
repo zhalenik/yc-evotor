@@ -30,6 +30,12 @@ jobs:
           docker build --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" --label "org.opencontainers.image.revision=$revision" -t receiver-test .
           docker run --rm --read-only -v /data -e TEST_STORAGE_DIR=/data -e TMPDIR=/data \
             receiver-test python -m unittest -v
+      - name: Decode synthetic Data Matrix symbols with the shipped reader
+        run: |
+          source_id=$(docker create receiver-test)
+          docker cp "$source_id:/app/mobile" "$RUNNER_TEMP/reader"
+          docker rm "$source_id"
+          node test_camera.cjs "$RUNNER_TEMP/reader"
       - name: Publish version and commit tags
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}

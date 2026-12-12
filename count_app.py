@@ -19,11 +19,22 @@ from audit_stock import gtin, instance_key
 
 PREFIX = "/inventory/"
 COOKIE = "__Secure-stock"
-ASSETS = {"": ("index.html", "text/html"), "ui.js": ("ui.js", "text/javascript"),
-          "style.css": ("style.css", "text/css")}
+ASSETS = {
+    "": ("index.html", "text/html"),
+    "ui.js": ("ui.js", "text/javascript"),
+    "camera.js": ("camera.js", "text/javascript"),
+    "datamatrix-worker.js": ("datamatrix-worker.js", "text/javascript"),
+    "zxing-reader.js": ("zxing-reader.js", "text/javascript"),
+    "zxing-reader.wasm": ("zxing-reader.wasm", "application/wasm"),
+    "zxing-license.txt": ("zxing-license.txt", "text/plain"),
+    "NOTICE": ("NOTICE", "text/plain"),
+    "style.css": ("style.css", "text/css"),
+}
 HEADERS = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
            ("Referrer-Policy", "no-referrer"),
-           ("Content-Security-Policy", "default-src 'self'; base-uri 'none'; "
+           ("Permissions-Policy", "camera=(self), microphone=()"),
+           ("Content-Security-Policy", "default-src 'self'; base-uri 'none'; worker-src 'self'; "
+            "script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; media-src 'self' blob:; "
             "frame-ancestors 'none'; form-action 'self'; object-src 'none'")]
 
 
@@ -39,8 +50,9 @@ def parse_code(raw):
     if common:
         return common, None
     raw = re.sub(r"^\]d2", "", raw, flags=re.I)
-    raw = raw.replace("(01)", "01", 1).replace("(21)", "21", 1)
-    raw = raw.replace("<GS>", "\x1d").replace("␝", "\x1d")
+    raw = re.sub(r"^\(01\)(\d{14})\(21\)", r"01\g<1>21", raw)
+    # A printable separator in the six-character serial is literal data.
+    raw = raw[:24] + raw[24:].replace("<GS>", "\x1d").replace("␝", "\x1d")
     # Keyboard-wedge mode may drop GS after a six-character cosmetics serial.
     if "\x1d" not in raw and re.fullmatch(r"01\d{14}21[!-~]{6}(?:93[!-~]{4}|91[!-~]{4}92[!-~]{44})", raw):
         raw = raw[:24]
@@ -56,8 +68,9 @@ def result(start, status, value, extra=()):
     else:
         body = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
         mime = "application/json"
+    content_type = mime if mime == "application/wasm" else mime + "; charset=utf-8"
     start(f"{status} {HTTPStatus(status).phrase}", HEADERS + [
-        ("Content-Type", mime + "; charset=utf-8"), ("Content-Length", str(len(body))), *extra])
+        ("Content-Type", content_type), ("Content-Length", str(len(body))), *extra])
     return [body]
 
 
@@ -76,6 +89,24 @@ class CountApp:
         self.salt = bytes.fromhex(data["salt"])
         self.sheet = data["sheet"]
         self.items = {r["id"]: r for r in self.sheet["items"]}
+        # A recheck has its own counts and deduplication scope. An optional private
+        # addendum can include related items without modifying the original list.
+        self.sheet["recheck"] = list(self.sheet["spot"])
+        extra = directory / "recheck.enc"
+        if extra.is_file():
+            spec = json.loads(cipher.decrypt(extra.read_bytes()))
+            if spec["version"] == self.sheet["version"]:
+                order = spec["items"]
+                if (len(set(order)) != len(order) or not set(order) <= self.items.keys()
+                        or not set(self.sheet["spot"]) <= set(order)):
+                    raise ValueError("Invalid recheck items")
+                self.sheet["recheck"] = order
+                for key, label in spec.get("labels", {}).items():
+                    if key not in order or not isinstance(label, str):
+                        raise ValueError("Invalid recheck label")
+                    item = self.items[key]
+                    item["initialLabel"] = item.get("label") or item.get("name")
+                    item["label"] = label
         self.codes = {}
         for item in self.items.values():
             for code in item["codes"]:
@@ -162,7 +193,7 @@ class CountApp:
         if op == "catalog":
             return result(start, 200, self.sheet)
         mode = data["mode"]
-        if mode not in ("spot", "full") or data["version"] != self.sheet["version"]:
+        if mode not in ("spot", "recheck", "full") or data["version"] != self.sheet["version"]:
             raise Problem("Перечень изменился. Обновите страницу.")
         run = self.sheet["version"] + ":" + mode
         with closing(sqlite3.connect(self.path, timeout=8)) as db, db:
@@ -193,7 +224,7 @@ class CountApp:
         if op not in ("identify", "scan", "save", "undo", "reopen"):
             raise ValueError()
         key = data.get("id")
-        allowed = self.sheet["spot"] if mode == "spot" else self.items
+        allowed = self.items if mode == "full" else self.sheet[mode]
         if op in ("identify", "scan"):
             code, serial = parse_code(data["raw"])
             candidates = [x for x in self.codes.get(code, []) if x in allowed]

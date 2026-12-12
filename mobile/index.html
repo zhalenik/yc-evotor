@@ -6,12 +6,14 @@
 <meta name="theme-color" content="#113f3b">
 <title>Пересчёт · Склад</title>
 <link rel="stylesheet" href="style.css">
+<script src="camera.js" defer></script>
 <script src="ui.js" defer></script>
 </head>
 <body>
 <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
 <symbol id="scanIcon" viewBox="0 0 24 24"><path d="M3 8V5q0-2 2-2h3m8 0h3q2 0 2 2v3M3 16v3q0 2 2 2h3m8 0h3q2 0 2-2v-3M7 8v8m3-8v8m4-8v8m3-8v8"/></symbol>
 <symbol id="searchIcon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/></symbol>
+<symbol id="cameraIcon" viewBox="0 0 24 24"><path d="M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></symbol>
 </svg>
 <section id="gate" hidden>
  <form id="login">
@@ -27,7 +29,7 @@
  <header><div class="brand"><svg><use href="#scanIcon"/></svg> Пересчёт</div>
  <button id="guideBtn">Как считать</button><button id="menuBtn" aria-label="Меню">•••</button></header>
  <section class="summary">
-  <div class="spread"><div><p class="eyebrow" id="scope">Выборочный</p><h1 id="whTitle"></h1></div>
+  <div class="spread"><div><button class="eyebrow" id="scope" aria-label="Выбрать пересчёт">Выборочный</button><h1 id="whTitle"></h1></div>
     <div class="progressNum" id="fraction"></div></div>
   <progress id="progress" max="1" value="0" aria-label="Проверено"></progress>
   <div class="spread"><span id="remain"></span><span id="done"></span></div>
@@ -36,7 +38,7 @@
   <nav id="warehouses" aria-label="Выберите склад"><button id="w0"></button><button id="w1"></button></nav>
   <div class="searchRow"><label class="search"><svg><use href="#searchIcon"/></svg>
    <input id="query" type="search" placeholder="Название или код" aria-label="Поиск"></label>
-   <button id="scanBtn" class="primary"><svg><use href="#scanIcon"/></svg>Сканер</button>
+   <button id="scanBtn" class="primary"><svg><use href="#cameraIcon"/></svg>Камера</button>
   </div>
  </div>
  <div class="filters"><button id="all">Все</button><button id="todo">Осталось</button><button id="finished">Готово</button><button id="review">Проверить</button></div>

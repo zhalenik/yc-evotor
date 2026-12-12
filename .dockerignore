@@ -17,3 +17,7 @@
 !mobile/index.html
 !mobile/ui.js
 !mobile/style.css
+!mobile/camera.js
+!mobile/datamatrix-worker.js
+!mobile/NOTICE
+!install_reader.py

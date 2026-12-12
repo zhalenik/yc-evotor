@@ -83,11 +83,22 @@ The inventory API stays closed until a snapshot is present at startup.
    Use a dedicated random passphrase and keep it outside source control.
 3. Install the encrypted file as `counts.enc` beside the token DB and restart
    the container. Preserve `counts.sqlite3`, the encrypted snapshot and the key
-   together. A newly generated snapshot starts independent spot and full counts.
-   Export both modes before replacing the file. Old counts remain keyed to the
+   together. A new snapshot starts independent spot, recheck and full counts.
+   Export each mode before replacing the file. Old counts remain keyed to the
    previous snapshot and can be reopened by restoring that encrypted file.
 
-Scan a supported GS1 Data Matrix with a keyboard-mode scanner and Enter.
+The recheck opens by default and starts empty. It shows the first count as
+reference only. An optional private Fernet-encrypted JSON file `recheck.enc`
+beside `counts.enc` can extend the spot list. Use the same key, the snapshot
+`version`, a unique ordered `items` array of catalog IDs including every spot
+item, and optional `labels` keyed by ID for disambiguation. A version
+mismatch ignores the file. Keep the list stable once scanning starts.
+
+Scan a supported GS1 Data Matrix using the rear camera, a local photo or
+a keyboard-mode scanner with Enter. Serve the entire inventory path over
+HTTPS with camera access allowed for the current origin. The browser decodes
+camera and photo input in a worker using the bundled ZXing reader. Only the
+GTIN and serial are submitted from that reader. Images stay on the device.
 The supported cosmetics profile uses a six-character serial. A linear
 barcode only identifies the item. Duplicate protection uses a keyed digest
 across both locations in each run. Counts have optimistic revision checks.
@@ -99,6 +110,8 @@ The count UI has no provider write operations. The snapshot is static.
 ## Tests and releases
 
 Install `requirements.txt` and run `python -m unittest -v`.
+For local camera tests, run `python install_reader.py` and `node test_camera.cjs`
+with Node 22 or later. Docker installs the pinned reader at build time.
 In the deployed container, run `TEST_STORAGE_DIR=/data python -m unittest -v test_receiver`
 to check the mounted volume. Each HTTP test starts a loopback listener and creates
 an isolated database and encryption key in a temporary directory.

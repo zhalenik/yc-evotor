@@ -16,3 +16,20 @@ dialog{border:none;border-radius:24px;padding:0;max-width:550px;width:calc(100% 
 #gate{padding-top:12vh;max-width:460px}#login{padding:28px;background:white;border-radius:22px;border:1px solid var(--line)}.sigil{border-radius:17px;background:var(--ink);color:#aff0cd;display:inline-flex;padding:13px;margin-bottom:26px}.sigil svg{height:31px;width:31px}#login .eyebrow{color:var(--green)}#login label{margin:18px 0}
 @media(max-width:580px){dialog{margin:auto 0 0;width:100%;max-width:none;border-radius:24px 24px 0 0}.card{padding:14px 11px;gap:9px}#panel{padding-inline:16px}}
 @media(max-width:385px){.filters button{font-size:12px;padding:6px}.brand{font-size:17px}main{padding-inline:11px}.card .title{font-size:15px}.searchRow button{min-width:98px;padding-inline:9px}.summary{padding:16px}.progressNum{font-size:20px}h1{font-size:24px}}
+#scope{padding:0 6px 5px 0;min-height:26px;text-align:left;letter-spacing:1.2px;font-weight:750}
+.prior{color:#6d5333;font-size:13px;font-weight:500;overflow-wrap:anywhere}
+#panel>.prior{padding:11px 13px;background:#fbf3e5;border-radius:12px;margin:9px 0}
+.cameraMeta,.cameraTools{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:10px 0}
+.cameraMeta{font-size:14px;color:var(--sub)}
+.cameraMeta strong{color:var(--green)}
+.cameraTools button{flex:1;padding-inline:6px;font-size:14px}
+#lens{border-radius:18px;position:relative;overflow:hidden;background:#102d29;aspect-ratio:1;width:min(100%,48dvh);margin:0 auto}
+#view{width:100%;height:100%;display:block;object-fit:cover}
+.finder{position:absolute;inset:12%;border:2px solid #adf9bb;border-radius:18px;box-shadow:0 0 0 200px #0825246b;pointer-events:none}
+#lensHint,#light{color:#fff;position:absolute;background:#0d2525b0;border-radius:12px;font-size:13px;letter-spacing:.3px}
+#lensHint{bottom:4%;left:50%;transform:translateX(-50%);white-space:nowrap;padding:5px 10px}
+#light{right:8px;top:8px;min-width:60px}
+#light[aria-pressed=true]{color:var(--ink);background:#adf9bb}
+.notice.warn{background:#fff0df;color:#903910}
+.notice.confirmed{padding:18px 15px;font-size:17px;font-weight:650;color:#045745}
+@media(max-height:600px){#lens{width:min(100%,38dvh)}.cameraTools{margin:6px 0}}

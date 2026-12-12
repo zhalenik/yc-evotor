@@ -49,7 +49,7 @@ class CountTests(unittest.TestCase):
         return json.loads(b"".join(self.app(env, start)))
 
     def test_api_protection_and_no_provider_credentials(self):
-        self.assertEqual(self.request("catalog"), self.sheet)
+        self.assertEqual(self.request("catalog"), dict(self.sheet, recheck=["a"]))
         self.request("logout")
         self.request("catalog", 401)
         self.request("login", 401, password="invalid")
@@ -68,6 +68,41 @@ class CountTests(unittest.TestCase):
             result = self.app.state(db, "v:spot", 1, "a")
             self.assertEqual(result[0]["marks"], 1)
         self.assertNotIn(b"ABC123", self.app.path.read_bytes())
+
+    def test_literal_serial_with_separator_text(self):
+        for serial in ("5<GS>6", "5(21)6"):
+            raw = "01" + CODE + "21" + serial
+            self.assertEqual(parse_code(raw), (CODE, serial))
+            self.assertEqual(parse_code(raw + "<GS>93abcd"), (CODE, serial))
+
+    def test_recheck_is_independent_and_survives_restart(self):
+        self.request("save", extra="1", note="first")
+        original = self.request("state")
+        spec = {"version": "v", "items": ["a", "b"], "labels": {"b": "alternate"}}
+        (self.directory / "recheck.enc").write_bytes(self.cipher.encrypt(json.dumps(spec).encode()))
+        self.app = CountApp(self.directory, self.cipher)
+        self.app.sessions["test"] = float("inf")
+        self.cookie = "__Secure-stock=test"
+        self.assertEqual(self.request("catalog")["recheck"], ["a", "b"])
+        self.assertEqual(self.request("state", mode="recheck"), [])
+        self.request("scan", mode="recheck", raw=MARK)
+        self.request("scan", 409, mode="recheck", wh=1, raw=MARK + "\x1d93abcd")
+        self.request("save", mode="recheck", id="b", extra="0", note="")
+        rows = self.request("state", mode="recheck")
+        self.assertEqual([(r["extra"], r["marks"]) for r in rows], [("0", 1), ("0", 0)])
+        self.assertEqual(self.request("state"), original)
+        self.assertEqual(self.request("state", mode="full"), [])
+
+    def test_camera_preserves_special_serial_characters(self):
+        self.assertEqual(parse_code("01" + CODE + "215(21)Z"), (CODE, "5(21)Z"))
+        self.assertEqual(parse_code("(01)" + CODE + "(21)5AB!YZ"), (CODE, "5AB!YZ"))
+
+    def test_worker_headers(self):
+        env = dict(PATH_INFO="/inventory/datamatrix-worker.js", REQUEST_METHOD="GET")
+        headers = {}
+        self.app(env, lambda status, fields: headers.update(fields))
+        self.assertIn("wasm-unsafe-eval", headers["Content-Security-Policy"])
+        self.assertIn("camera=(self)", headers["Permissions-Policy"])
 
     def test_zero_distinct_from_unchecked_and_stale_edits_blocked(self):
         self.assertEqual(self.request("state"), [])

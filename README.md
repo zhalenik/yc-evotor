@@ -47,6 +47,25 @@ The JSON object contains `client_id` and four relative service paths starting
 with a slash: `token_path`, `stores_path`, `devices_path`, and `catalog_path`.
 Keep the profile and vendor distribution outside version control.
 
+## Retail inventory diagnostics
+
+Run `python read_yclients.py --output private/retail.json` in a trusted terminal
+with a private output directory. Enter a legacy partner key, login and password
+at the hidden prompts. This flow uses a per-user session and does not support
+the application JWT flow. Interactive verification stops the export. If the
+user manages several branches, provide `--company-id` to select one.
+The reader requires a single default sales warehouse. Missing quantities
+stay null. The optional JSON contains private product and stock data.
+
+`audit_stock.match_retail(cards, items)` compares preselected retail product
+cards against the exported rows by valid GTIN. It includes disabled cards in
+duplicate detection and suppresses deltas for uncertain matches or units.
+Keep historical UUIDs and current balances separate. Never persist full marks
+or the temporary result of `instance_key`.
+
+`probe_product.new_probe` prepares a single disabled test item without barcodes
+or stock. It performs no requests. No inventory write route is exposed.
+
 ## Tests and releases
 
 Install `requirements.txt` and run `python -m unittest -v`.

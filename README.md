@@ -33,6 +33,20 @@ Use `--output /data/inventory.json` to create a private snapshot with names, IDs
 prices and quantities. Choose a new filename for each snapshot.
 [Cloud API](https://developer.evotor.ru/docs/rest_overview.html)
 
+## Read-only exchange check
+
+Run `python read_exchange.py` from an interactive terminal with Python 3.13.
+This standalone command uses the standard library. It prompts for the dedicated
+exchange login and password with echo disabled and reports counts per store.
+It sends a single login request, reads stores and devices, and queries the
+catalog. Credentials and results are kept in memory for this invocation.
+
+Use the connection profile for your authorized exchange account. The default
+file is `private/exchange.json`. To use another location, pass `--profile PATH`.
+The JSON object contains `client_id` and four relative service paths starting
+with a slash: `token_path`, `stores_path`, `devices_path`, and `catalog_path`.
+Keep the profile and vendor distribution outside version control.
+
 ## Tests and releases
 
 Install `requirements.txt` and run `python -m unittest -v`.

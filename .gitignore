@@ -5,6 +5,8 @@
 *.sqlite*
 *.db*
 *.log
+*.zip
+*.epf
 *.txt
 !requirements.txt
 data/

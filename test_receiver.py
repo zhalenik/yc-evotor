@@ -37,6 +37,7 @@ class CallbackTest(unittest.TestCase):
         self.addCleanup(self.stop_server)
 
     def stop_server(self):
+        self.server.task_dispatcher.shutdown()
         self.server.close()
         self.thread.join(timeout=3)
 

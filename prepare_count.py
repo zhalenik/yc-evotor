@@ -96,6 +96,63 @@ def assemble(yc, exchange, focus):
                 spot=[k for i, k in sorted(shortlist)], items=list(items.values()))
 
 
+def reconciliation(base, yc, exchange, tasks, review=()):
+    """Build a private queue from reviewed stable IDs, never from row positions."""
+    order = [yc["storage_id"], *sorted(set(yc["warehouses"]) - {yc["storage_id"]})]
+    if len(order) != 2 or [yc["warehouses"][k] for k in order] != base["warehouses"]:
+        raise ValueError("Warehouse mismatch")
+    y = {str(r["good_id"]): r for r in yc["rows"]}
+    ev = {r["uuid"]: r for r in exchange["rows"]}
+    if len(y) != len(yc["rows"]) or len(ev) != len(exchange["rows"]):
+        raise ValueError("Repeated source ID")
+    used = set()
+    known = defaultdict(set)
+    for k, row in y.items():
+        if code := gtin(row.get("barcode")):
+            known[code].add("y" + k)
+    for uid, card in ev.items():
+        for raw in card.get("barCodes") or []:
+            if code := gtin(raw):
+                known[code].add("e" + uid)
+    items = []
+    for task in tasks:
+        group = task["group"]
+        if group not in ("difference", "name", "pack", "unpaired"):
+            raise ValueError("Unknown reconciliation group")
+        uids = task["cards"]
+        if not uids or len(set(uids)) != len(uids):
+            raise ValueError("Expected distinct cards")
+        row = y[str(task["good_id"])] if group != "unpaired" else None
+        key = "y" + str(row["good_id"]) if row else "e" + min(uids)
+        sources = {"e" + uid for uid in uids} | {key}
+        if sources & used:
+            raise ValueError("A source was counted twice")
+        used.update(sources)
+        if row and (row["unit_equals"], row["unit_short_title"], row["service_unit_short_title"]) != (1, "шт", "шт"):
+            raise ValueError("Review warehouse units")
+        amounts = [row["stock"][k] for k in order] if row else [None, None]
+        cards = []
+        for uid in uids:
+            r = ev[uid]
+            if r.get("group") or r["type"] == "SERVICE" or r.get("measureName") != "шт":
+                raise ValueError("Expected an individual product")
+            cards.append(dict(id=uid, name=r["name"], qty=r["quantity"],
+                              sell=r["allowToSell"], kind=r["type"], article=r.get("articleNumber")))
+        if group == "difference" and sum(amounts) == sum(r["qty"] for r in cards):
+            raise ValueError("No current discrepancy")
+        codes = sorted(code for code, owners in known.items() if owners & sources)
+        if any(known[c] - sources for c in codes):
+            raise ValueError("Review barcode shared outside this task")
+        items.append(dict(id=key, label=task["label"], name=row["title"] if row else cards[0]["name"],
+                          article=row.get("article") if row else None, category=group,
+                          hint=task["hint"], manual=group != "difference", codes=codes,
+                          cards=cards, unit="шт", factor=1, writeUnit="шт", yc=amounts))
+    if not items:
+        raise ValueError("Empty reconciliation")
+    return dict(base=base["version"], version=secrets.token_hex(10), at=yc["at"], evAt=exchange["at"],
+                items=items, review=list(review), otherCodes=sorted(k for k, ids in known.items() if not ids & used))
+
+
 def protect(sheet, password):
     if len(password) < 14:
         raise ValueError("Use a strong private passphrase")

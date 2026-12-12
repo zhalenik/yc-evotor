@@ -19,6 +19,15 @@ dialog{border:none;border-radius:24px;padding:0;max-width:550px;width:calc(100% 
 #scope{padding:0 6px 5px 0;min-height:26px;text-align:left;letter-spacing:1.2px;font-weight:750}
 .prior{color:#6d5333;font-size:13px;font-weight:500;overflow-wrap:anywhere}
 #panel>.prior{padding:11px 13px;background:#fbf3e5;border-radius:12px;margin:9px 0}
+#both{font-size:13px;border-top:1px solid #ffffff36;margin-top:12px;padding-top:10px;color:#c0f1dc}
+#group{font-size:15px;font-weight:650;color:var(--ink);padding:10px 8px;min-height:44px}
+#prompt{padding:9px 3px 4px;color:#425d57;font-size:14px}
+.card .issue{color:#8e4216;font-weight:550}
+#panel .combined{margin:12px 0;border-radius:13px;background:#e8f3ee;padding:12px;font-size:15px}
+#panel .combined small{margin-top:5px;color:#335249}
+.card .lineage{color:var(--green);font-size:12px}
+#panel .reviewItem{border-top:1px solid var(--line);padding:12px 0;font-size:15px}
+#panel .reviewItem small{margin-top:4px}
 .cameraMeta,.cameraTools{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:10px 0}
 .cameraMeta{font-size:14px;color:var(--sub)}
 .cameraMeta strong{color:var(--green)}

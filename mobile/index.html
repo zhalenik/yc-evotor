@@ -33,6 +33,7 @@
     <div class="progressNum" id="fraction"></div></div>
   <progress id="progress" max="1" value="0" aria-label="Проверено"></progress>
   <div class="spread"><span id="remain"></span><span id="done"></span></div>
+  <div id="both" hidden></div>
  </section>
  <div class="pin">
   <nav id="warehouses" aria-label="Выберите склад"><button id="w0"></button><button id="w1"></button></nav>
@@ -41,6 +42,10 @@
    <button id="scanBtn" class="primary"><svg><use href="#cameraIcon"/></svg>Камера</button>
   </div>
  </div>
+ <section id="tasks" hidden>
+  <select id="group" aria-label="Раздел сверки"></select>
+  <div id="prompt"></div>
+ </section>
  <div class="filters"><button id="all">Все</button><button id="todo">Осталось</button><button id="finished">Готово</button><button id="review">Проверить</button></div>
  <div id="list"></div>
  <button hidden id="more" class="soft">Показать ещё</button>

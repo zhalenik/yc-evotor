@@ -111,6 +111,22 @@ class CountApp:
         for item in self.items.values():
             for code in item["codes"]:
                 self.codes.setdefault(code, []).append(item["id"])
+        self.plan = None
+        queue = directory / "reconcile.enc"
+        if queue.is_file():
+            spec = json.loads(cipher.decrypt(queue.read_bytes()))
+            if spec["base"] == self.sheet["version"]:
+                self.plan_items = {r["id"]: r for r in spec["items"]}
+                if (not self.plan_items or len(self.plan_items) != len(spec["items"])
+                        or not re.fullmatch("[0-9a-f]{20}", spec["version"])):
+                    raise ValueError("Invalid reconciliation")
+                self.plan_codes = {c: [] for c in spec.pop("otherCodes")}
+                for row in self.plan_items.values():
+                    for code in row["codes"]:
+                        if code in self.plan_codes:
+                            raise ValueError("Ambiguous reconciliation code")
+                        self.plan_codes[code] = [row["id"]]
+                self.plan = self.sheet["resolve"] = spec
         with closing(sqlite3.connect(self.path)) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value BLOB NOT NULL);
@@ -193,9 +209,10 @@ class CountApp:
         if op == "catalog":
             return result(start, 200, self.sheet)
         mode = data["mode"]
-        if mode not in ("spot", "recheck", "full") or data["version"] != self.sheet["version"]:
+        view = self.plan if mode == "resolve" else self.sheet
+        if not view or mode not in ("spot", "recheck", "full", "resolve") or data["version"] != view["version"]:
             raise Problem("Перечень изменился. Обновите страницу.")
-        run = self.sheet["version"] + ":" + mode
+        run = view["version"] + ":" + mode
         with closing(sqlite3.connect(self.path, timeout=8)) as db, db:
             if op == "state":
                 return result(start, 200, self.state(db, run))
@@ -224,15 +241,21 @@ class CountApp:
         if op not in ("identify", "scan", "save", "undo", "reopen"):
             raise ValueError()
         key = data.get("id")
-        allowed = self.items if mode == "full" else self.sheet[mode]
+        if mode == "resolve":
+            allowed, codes = self.plan_items, self.plan_codes
+        else:
+            allowed = self.items if mode == "full" else self.sheet[mode]
+            codes = self.codes
         if op in ("identify", "scan"):
             code, serial = parse_code(data["raw"])
-            candidates = [x for x in self.codes.get(code, []) if x in allowed]
+            candidates = [x for x in codes.get(code, []) if x in allowed]
+            if mode == "resolve" and code in codes and not candidates:
+                raise Problem("Этот код есть в каталоге вне списка сверки. Отложите упаковку.")
             if op == "identify":
                 return {"candidates": candidates, "code": code, "marked": bool(serial)}
             if not serial or (candidates and key not in candidates):
                 raise Problem("Сверьте название и объём с упаковкой.")
-            if self.codes.get(code) and not candidates:
+            if codes.get(code) and not candidates:
                 raise Problem("Этот код относится к другой позиции. Отложите упаковку для проверки.")
             if not candidates and (not data.get("confirm") or key not in allowed):
                 raise Problem("Код не связан с позицией. Сверьте упаковку вручную.")
@@ -272,6 +295,8 @@ class CountApp:
             if (not isinstance(note, str) or len(note) > 250 or
                     re.search(r"01\d{14}21|[\x00-\x08\x0b-\x1f]", note)):
                 raise Problem("Комментарий до 250 символов. Не вставляйте код марки.")
+            if mode == "resolve" and Decimal(extra) % 1:
+                raise Problem("Укажите целые упаковки. Открытые опишите в примечании.")
             if Decimal(extra) < 0:
                 raise ValueError()
             done = 1

@@ -12,7 +12,7 @@ from unittest.mock import patch
 from cryptography.fernet import Fernet
 
 from count_app import CountApp, Problem, parse_code
-from prepare_count import assemble, protect
+from prepare_count import assemble, protect, reconciliation
 from read_yclients import inventory
 
 CODE = "04006381333931"
@@ -96,6 +96,41 @@ class CountTests(unittest.TestCase):
     def test_camera_preserves_special_serial_characters(self):
         self.assertEqual(parse_code("01" + CODE + "215(21)Z"), (CODE, "5(21)Z"))
         self.assertEqual(parse_code("(01)" + CODE + "(21)5AB!YZ"), (CODE, "5AB!YZ"))
+
+    def test_isolated_reconciliation(self):
+        yc = dict(storage_id="s", warehouses={"s": "one", "t": "two"}, at="now", rows=[
+            dict(good_id=1, title="item", unit_equals=1, unit_short_title="шт",
+                 service_unit_short_title="шт", stock=dict(s=1, t=0), barcode=CODE)])
+        ev = dict(at="now", rows=[dict(uuid=k, name="unit", type="NORMAL", quantity=1,
+                  allowToSell=True, measureName="шт", barCodes=[code]) for k, code in
+                  [("a", CODE), ("b", CODE), ("c", "5901234123457")]])
+        task = dict(group="difference", good_id=1, label="sample", hint="", cards=["a", "b"])
+        with self.assertRaises(ValueError):
+            reconciliation(self.sheet, yc, ev, [task, task])
+        with self.assertRaises(ValueError):
+            reconciliation(self.sheet, yc, ev, [dict(task, cards=["a"])])
+        plan = reconciliation(self.sheet, yc, ev, [task])
+        self.request("scan", raw=MARK)
+        (self.directory / "reconcile.enc").write_bytes(self.cipher.encrypt(json.dumps(plan).encode()))
+        self.app = CountApp(self.directory, self.cipher)
+        self.app.sessions["test"] = float("inf")
+        self.cookie = "__Secure-stock=test"
+        data = self.request("catalog")["resolve"]
+        self.assertNotIn("otherCodes", data)
+        self.assertEqual(len(data["items"][0]["cards"]), 2)
+        opts = dict(mode="resolve", version=plan["version"], id="y1")
+        self.request("state", 409, mode="resolve")
+        self.request("identify", 409, raw="5901234123457", **opts)
+        self.request("scan", 409, raw="010590123412345721ABC123", confirm=True, **opts)
+        self.request("save", 409, extra="0.5", note="", **opts)
+        self.request("scan", raw=MARK, **opts)
+        self.request("scan", 409, raw=MARK, wh=1, **opts)
+        self.request("save", extra="0", note="", rev=1, **opts)
+        self.request("save", extra="0", note="", wh=1, **opts)
+        self.assertEqual(len(self.request("state", **opts)), 2)
+        self.assertEqual(self.request("state")[0]["marks"], 1)
+        self.assertEqual(self.request("state", mode="recheck"), [])
+        self.assertEqual(self.request("state", mode="full"), [])
 
     def test_worker_headers(self):
         env = dict(PATH_INFO="/inventory/datamatrix-worker.js", REQUEST_METHOD="GET")

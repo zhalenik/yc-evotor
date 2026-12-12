@@ -107,6 +107,24 @@ contain opened packs. Record their state and unit in the note. Review all
 ambiguous matches and unit conversions before taking further action.
 The count UI has no provider write operations. The snapshot is static.
 
+## Discrepancy counts
+
+The optional fourth mode uses a separate encrypted file named `reconcile.enc`
+in the existing data volume. Build its JSON with
+`prepare_count.reconciliation(base_sheet, yc, exchange, tasks, review)`
+offline and encrypt with the same Fernet key. Each reviewed task supplies
+`group` (difference, name, pack, or unpaired), `label`, `hint`, the exchange
+UUID list `cards`, and a `good_id` except for unpaired items. Optional owner
+review entries have a label and note. Keep the inputs and encrypted file
+out of the repository. Validate and back up the mounted files before updating.
+
+Restart to load. Reuse the exact same encrypted file when restarting a count.
+Rebuilding it creates a fresh version with independent results. The original
+counts and mark histories remain available. Confirm each warehouse separately.
+Deferred items stay pending and unknown codes require manual confirmation.
+The CSV includes both locations and a combined result after both are checked.
+Review all candidates before a separate stock adjustment.
+
 ## Tests and releases
 
 Install `requirements.txt` and run `python -m unittest -v`.

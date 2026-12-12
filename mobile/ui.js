@@ -5,10 +5,26 @@ const el=(tag,cls,txt)=>{const a=document.createElement(tag);a.className=cls;a.t
 const num=x=>Number(x.toFixed(6)).toLocaleString("ru-RU",{maximumFractionDigits:6});
 let catalog,items,mode="recheck",wh=0,rows={},first={},filter="all",limit=50,busy=false,timer;
 const modes={recheck:"Повтор с камерой",spot:"Первый подсчёт",full:"Полная инвентаризация"};
+const batches={difference:"Разные остатки",name:"Сверить название",pack:"Уточнить фасовку",unpaired:"Без пары в YCLIENTS"};
+const resolving=()=>mode==="resolve";
+const view=m=>m==="resolve"?catalog.resolve:catalog;
+const held=r=>r.note.startsWith("Сверить:");
+const complete=r=>r.done&&!held(r);
+const ready=r=>resolving()?complete(r):r.done;
+const evQty=p=>p.cards.reduce((s,c)=>s+c.qty,0);
+const bothReady=p=>[0,1].every(w=>complete(read(p.id,w)));
+function verdict(p){
+ if(!bothReady(p))return "Нужны оба склада";
+ const a=read(p.id,0),b=read(p.id,1),fact=total(a)+total(b);
+ if(p.manual||a.note||b.note||[...a.scanned,...b.scanned].some(c=>!p.codes.includes(c)))return "Проверить вручную";
+ if(p.yc[0]===total(a)&&p.yc[1]===total(b))return "Совпало с YCLIENTS";
+ if(p.yc[0]+p.yc[1]===fact)return "Проверить распределение";
+ return fact===evQty(p)?"Совпало с Эвотором":"Нужна повторная проверка"
+}
 const read=(id,w=wh)=>rows[w+":"+id]||{rev:0,marks:0,extra:"0",done:false,note:"",scanned:[]};
 const total=r=>Number(r.extra)+r.marks;
 const stock=()=>catalog.warehouses[wh];
-const scope=()=>mode==="full"?catalog.items:catalog[mode].map(k=>items.get(k));
+const scope=()=>resolving()?catalog.resolve.items:mode==="full"?catalog.items:catalog[mode].map(k=>items.get(k));
 const initial=(id,w=wh)=>first[w+":"+id];
 const needsReview=(p,r)=>r?.note&&(r.note.startsWith("Сверить:")||p.initialLabel&&p.initialLabel!==p.label);
 function previousLabel(id){
@@ -33,7 +49,7 @@ function gate(){
 }
 async function rpc(op,body={}){
  const res=await fetch("api",{method:"POST",headers:{"Content-Type":"application/json","X-Count":"1"},
-   body:JSON.stringify({op,mode,wh,version:catalog?.version,...body}),cache:"no-store"});
+   body:JSON.stringify({op,mode,wh,version:catalog?view(body.mode||mode)?.version:undefined,...body}),cache:"no-store"});
  let d;try{d=await res.json()}catch{throw Error("Нет связи с приложением. Обновите список и проверьте результат.")}
  if(res.status===401){
    gate();
@@ -58,28 +74,51 @@ async function resync(next=mode){
  const saved=await rpc("state",{mode:next});
  const prior=next==="recheck"?await rpc("state",{mode:"spot"}):[];
  first=Object.fromEntries(prior.map(r=>[r.wh+":"+r.id,r]));
- mode=next;rows={};setRows(saved);$("modal").close();
+ mode=next;items=new Map(view(mode).items.map(p=>[p.id,p]));
+ rows={};setRows(saved);$("modal").close();
  $("app").hidden=false;$("gate").hidden=true;reset();
 }
 async function boot(){
- catalog=await rpc("catalog");items=new Map(catalog.items.map(p=>[p.id,p]));
+ catalog=await rpc("catalog");
+ if(catalog.resolve)modes.resolve="Сверка остатков";else delete modes.resolve;
+ if(catalog.resolve&&sessionStorage.getItem("queue")!==catalog.resolve.version){
+   sessionStorage.setItem("queue",catalog.resolve.version);
+   sessionStorage.setItem("countMode","resolve");sessionStorage.setItem("warehouse","0")
+ }
  wh=Number(sessionStorage.getItem("warehouse")==="1");
  const selected=sessionStorage.getItem("countMode");
- await resync(Object.hasOwn(modes,selected)?selected:"recheck");
+ await resync(Object.hasOwn(modes,selected)?selected:catalog.resolve?"resolve":"recheck");
 }
 $("login").onsubmit=e=>{e.preventDefault();run(async()=>{
  const password=$("password").value;$("password").value="";
  await rpc("login",{password});$("loginError").textContent="";await boot()
 })};
-function reset(){filter="all";$("query").value="";limit=50;render();window.scrollTo(0,0)}
+function reset(){filter=resolving()?"todo":"all";$("group").value="";$("query").value="";limit=50;render();window.scrollTo(0,0)}
+function renderQueue(all){
+ $("both").hidden=$("tasks").hidden=!resolving();
+ if(!resolving())return;
+ const both=all.filter(bothReady).length,wait=all.filter(p=>held(read(p.id))).length;
+ $("both").textContent="Оба склада · "+both+" из "+all.length+(wait?"   /   Отложено здесь · "+wait:"");
+ const select=$("group"),selected=select.value;
+ select.replaceChildren();
+ for(const [id,title] of Object.entries({"":"Весь список",...batches})){
+   const group=all.filter(p=>!id||p.category===id);
+   if(group.length)select.add(new Option(title+" · "+group.filter(p=>complete(read(p.id))).length+" из "+group.length,id))
+ }
+ select.value=selected;
+ const pending=all.some(p=>!complete(read(p.id)));
+ $("prompt").textContent=!pending?(both===all.length?"Оба склада пройдены. Результаты сохранены.":"Перейдите на склад «"+catalog.warehouses[1-wh]+"»."):
+   "Считайте только "+(wh?"то, что у мастеров.":"витрину и запас на продажу.")+" Если товара нет, сохраните 0. Сомневаетесь — отложите."
+}
 function render(){
- const all=scope(),done=all.filter(p=>read(p.id).done).length;
+ const all=scope(),done=all.filter(p=>ready(read(p.id))).length;
+ renderQueue(all);
  $("scope").textContent=modes[mode]+" ▾";
  $("whTitle").textContent=stock();$("fraction").textContent=done+" / "+all.length;
  $("progress").max=all.length;$("progress").value=done;
  $("remain").textContent=done===all.length?"Список пройден":"Осталось "+(all.length-done);
  $("done").textContent="Готово "+Math.round(done/all.length*100)+"%";
- $("stamp").textContent="Снимок YC "+fmt(catalog.at)+" МСК · Эвотор "+fmt(catalog.evAt)+" МСК";
+ $("stamp").textContent="Снимок YC "+fmt(view(mode).at)+" МСК · Эвотор "+fmt(view(mode).evAt)+" МСК";
  for(let j=0;j<2;j++){
    const btn=$("w"+j);btn.textContent=catalog.warehouses[j];
    btn.classList.toggle("active",wh===j);btn.setAttribute("aria-pressed",wh===j)
@@ -89,26 +128,29 @@ function render(){
  const list=$("list");list.replaceChildren();let n=0;
  all.forEach((p,i)=>{
    const r=read(p.id);
-   if(filter==="finished"&&!r.done||filter==="todo"&&r.done||filter==="review"&&!flag(p,r))return;
-   const source=[name(p),p.name,p.category,p.id,...p.codes,...p.cards.map(q=>q.name)].join(" ").toLowerCase();
+   if(resolving()&&$("group").value&&p.category!==$("group").value)return;
+   if(filter==="finished"&&!ready(r)||filter==="todo"&&ready(r)||filter==="review"&&!flag(p,r))return;
+   const source=[name(p),p.name,p.category,p.id,p.article,...p.codes,...p.cards.flatMap(q=>[q.name,q.article])].join(" ").toLowerCase();
    if(words.some(w=>!source.includes(w)))return;
    if(++n>limit)return;
-   const b=el("button","card"+(r.done?" checked":""));
-   b.append(el("span","index",r.done?"✓":String(i+1).padStart(2,"0")));
+   const b=el("button","card"+(ready(r)?" checked":""));
+   b.append(el("span","index",ready(r)?"✓":String(i+1).padStart(2,"0")));
    const title=el("span","title",name(p));
    const hint=p.manual?"Проверить название и объём":!p.yc.some(x=>x!=null)?"Только в Эвоторе":p.codes.length?"Код …"+p.codes[0].slice(-6):"Вручную · "+(p.category||"без кода");
-   title.append(el("small","",r.note.startsWith("Сверить:")?"На проверке":r.done?"Готово":r.marks?"Сканирование начато":hint));
+   title.append(el("small",held(r)?"issue":"",held(r)?"Отложено · "+r.note.slice(8):r.done?"Готово":r.marks?"Сканирование начато":resolving()?batches[p.category]+(p.article?" · "+p.article:""):hint));
+   if(resolving()&&complete(read(p.id,1-wh)))title.append(el("small","lineage",bothReady(p)?verdict(p):"Второй склад проверен"));
    if(mode==="recheck"&&initial(p.id)?.done)title.append(el("small","prior",previousLabel(p.id)));
    b.append(title);
    if(r.done||r.marks)b.append(el("span","pill"+(flag(p,r)?" warn":""),r.note.startsWith("Сверить:")?"?":num(total(r))+" "+p.unit));
    b.append(el("span","arrow","›"));b.onclick=()=>detail(p);list.append(b)
  });
- if(!n)list.append(el("p","blank",filter==="todo"?"Здесь пока нет непроверенных позиций.":"Нет подходящих позиций. Проверьте фильтр и склад."));
+ if(!n)list.append(el("p","blank",filter==="todo"&&!$("query").value?"В этом списке больше нет непроверенных позиций.":"Нет подходящих позиций. Проверьте фильтр и склад."));
  $("more").hidden=n<=limit
 }
 for(let j=0;j<2;j++)$("w"+j).onclick=()=>{wh=j;sessionStorage.setItem("warehouse",j);reset()};
 for(const f of ["all","todo","finished","review"])$(f).onclick=()=>{filter=f;limit=50;render()};
 $("query").oninput=()=>{limit=50;render()};
+$("group").onchange=()=>{limit=50;$("query").value="";render()};
 $("more").onclick=()=>{limit+=70;render()};
 function panel(title,body){
  stopCamera();
@@ -126,14 +168,15 @@ function info(p){
  const ev=p.cards.map(c=>"<li>"+esc(c.name)+" · "+esc(c.qty??"—")+" · "+(c.sell?"в продаже":"продажа выключена")+"</li>").join("");
  const values=p.yc.map((v,i)=>esc(catalog.warehouses[i])+" — "+(v==null?"нет пары":num(v))).join("<br>");
  const sum=comparable(p)&&!p.yc.includes(null)?"<br>Вместе — "+num(p.yc[0]+p.yc[1])+" шт.":"";
- return "<details><summary>Данные для сверки</summary><p>"+esc(p.name)+"</p><p>"+values+sum+"</p>"+
+ const recap=resolving()?'<div class="combined"><strong>'+esc(verdict(p))+'</strong><small>'+catalog.warehouses.map((w,j)=>esc(w)+" · "+(complete(read(p.id,j))?num(total(read(p.id,j))):"ожидает")).join(" / ")+'</small></div>':"";
+ return recap+"<details><summary>Данные для сверки</summary><p>"+esc(p.name)+"</p><p>"+values+sum+"</p>"+
  (p.codes.length?"<p>GTIN · "+p.codes.join(", ")+"</p>":"")+(ev?"<strong>Эвотор</strong><ul>"+ev+"</ul>":"")+"</details>"
 }
 function detail(p){
  const r=read(p.id);
  const intro='<p>'+esc(stock())+' · '+esc(p.unit)+'</p>'+
    (mode==="recheck"?'<div class="prior"><strong>'+esc(previousLabel(p.id))+'</strong><br>Повтор считаем с нуля. Первое количество не прибавляется.</div>':'')+
-   (p.manual?'<div class="notice">Проверьте название и объём на упаковке. Связь между каталогами предварительная.</div>':'');
+   (resolving()?'<div class="notice'+(p.manual?' warn':'')+'">'+esc(p.hint)+'</div>':p.manual?'<div class="notice">Проверьте название и объём на упаковке. Связь между каталогами предварительная.</div>':'');
  if(r.done){
    panel(name(p),intro+'<div class="tone"><strong>'+(r.note.startsWith("Сверить:")?"На проверке":"Посчитано "+num(total(r))+" "+esc(p.unit))+'</strong><p>'+esc(r.note)+'</p></div><button id="edit" class="soft">Исправить подсчёт</button>'+info(p));
    $("edit").onclick=()=>run(async()=>{await change(p,"reopen");detail(p)});return
@@ -163,7 +206,7 @@ function detail(p){
    const extra=$("extra").value;
    if(!review&&!r.marks&&Number(extra.replace(",","."))===0&&!confirm("На складе «"+stock()+"» этой позиции нет?"))return;
    await change(p,"save",{extra,note:(review?"Сверить: ":"")+note});
-   $("modal").close();toast("Сохранено · "+stock())
+   $("modal").close();toast((review?"Отложено · ":"Сохранено · ")+stock())
  });
  $("finish").onclick=()=>save(false);$("uncertain").onclick=()=>save(true)
 }
@@ -214,12 +257,14 @@ function csv(){
  const heading=["Склад","ID","Название","Статус","По маркам","Вручную","Всего","Ед.","Остаток YC (API)","Эвотор по карточкам","GTIN каталога","GTIN сканов","Комментарий","Изменено (МСК)"];
  const safe=v=>{let s=String(v??"");if(typeof v==="string"&&/^\s*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'};
  const lines=[heading];
+ if(resolving())heading.push("Раздел","Артикул YC","Факт по обоим складам","Эвотор всего","Результат");
  if(mode==="recheck")heading.push("Исходное название","Первый подсчёт","Примечание первого подсчёта","Повтор минус первый");
  for(const p of scope())for(const w of [0,1]){
    const r=read(p.id,w),hold=r.note.startsWith("Сверить:");
    lines.push([catalog.warehouses[w],p.id,name(p),hold?"Проверить":r.done?"Готово":r.rev?"В работе":"Не считали",
      r.marks,r.extra,r.done&&!hold?total(r):"",p.unit,p.yc[w],p.cards.map(c=>c.id+" = "+c.qty).join(" / "),
      p.codes.join(" / "),[...new Set(r.scanned)].join(" / "),r.note,r.changed?fmt(r.changed*1000):""])
+   if(resolving())lines.at(-1).push(batches[p.category],p.article,bothReady(p)?total(read(p.id,0))+total(read(p.id,1)):"",evQty(p),verdict(p));
    if(mode==="recheck"){
      const a=initial(p.id,w);
      const compare=a?.done&&!needsReview(p,a)&&r.done&&!hold;
@@ -231,12 +276,14 @@ function csv(){
  setTimeout(()=>URL.revokeObjectURL(url),2000)
 }
 $("menuBtn").onclick=()=>{
- panel("Пересчёт",'<p>'+catalog.warehouses.map((v,i)=>esc(v)+" · "+scope().filter(p=>read(p.id,i).done).length+" из "+scope().length).join("<br>")+'</p>'+
+ panel("Пересчёт",'<p>'+catalog.warehouses.map((v,i)=>esc(v)+" · "+scope().filter(p=>ready(read(p.id,i))).length+" из "+scope().length).join("<br>")+'</p>'+
    '<button class="primary" id="refresh">Обновить результаты</button><button id="hardware" class="soft">Внешний сканер</button><button class="soft" id="export">Скачать CSV обоих складов</button>'+
+   (resolving()&&catalog.resolve.review.length?'<button class="soft" id="owner">Проверка карточек · '+catalog.resolve.review.length+'</button>':'')+
    '<h3>Выбрать пересчёт</h3>'+Object.entries(modes).map(([id,label])=>'<button class="soft" id="select-'+id+'">'+(mode===id?"✓ ":"")+label+'</button>').join("")+
-   '<p class="small">Все три подсчёта независимы. Повтор можно сверить с первым подсчётом. В полной проверке возможные дубли отложите для проверки.</p>'+
+   '<p class="small">У каждого пересчёта свой список и свои результаты. Смена режима сохраняет введённые данные.</p>'+
    '<button class="danger" id="logout">Выйти</button>');
  $("refresh").onclick=()=>run(()=>resync());
+ if($("owner"))$("owner").onclick=()=>panel("Проверка карточек",'<p>Количество совпало. Владельцу нужно проверить настройки или описание. Повторно считать эти позиции не нужно.</p>'+catalog.resolve.review.map(p=>'<div class="reviewItem">'+esc(p.label)+'<small>'+esc(p.note)+'</small></div>').join(""));
  $("hardware").onclick=()=>scanner();
  for(const id of Object.keys(modes))$("select-"+id).onclick=()=>run(async()=>{await resync(id);sessionStorage.setItem("countMode",mode)});
  $("export").onclick=()=>run(async()=>{await resync();csv()});
